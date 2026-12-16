@@ -298,13 +298,20 @@ export class AtlPermitMap extends HTMLElement {
     this.showStatus("loading");
     try {
       this.manifest = await fetchJson<Manifest>(this.base, "manifest.json");
+      if (!this.manifest.months?.length) throw new Error("The map data is from an older version; reload the page.");
     } catch (e) {
       this.showStatus("error", String(e), () => this.boot());
       return;
     }
-    this.state = this.initialState();
-    this.buildControls();
-    this.initMap();
+    try {
+      this.state = this.initialState();
+      this.buildControls();
+      this.initMap();
+    } catch (e) {
+      // e.g. a cached manifest from an older build: fail visibly instead of loading forever
+      this.showStatus("error", e instanceof Error ? e.message : String(e), () => location.reload());
+      return;
+    }
     fetchJson<Record<string, Record<string, string>>>(this.base, "hex_names.json")
       .then((x) => (this.hexNames = x))
       .catch(() => {});
