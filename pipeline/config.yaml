@@ -33,13 +33,21 @@ accela:
   # Optional tier-3 fetch order: records in earlier bands first (newest first within a band),
   # then everything else newest first. Empty = spec order (newest first).
   # PROPOSED (0a valuation check, not yet approved): put first the years where valuation exists
-  # only on detail pages (open data has none for 2015-01 .. 2022-09-19, nor after 2026-11-19),
-  # high-dollar types first:
-  #   tier3_priority:
-  #     - {start: 2026-11-20}
-  #     - {start: 2015-01-01, end: 2022-09-19, type: '(?i)\bnew\b|commercial|multi'}
-  #     - {start: 2015-01-01, end: 2022-09-19}
-  tier3_priority: []
+  # only on detail pages (open data has none for 2015-01 .. 2022-09-19, for 2024-10 .. 2025-08,
+  # nor after 2026-11-19). Approved 2026-12-16.
+  tier3_priority:
+    - {start: 2026-11-20}
+    - {start: 2024-10-01, end: 2025-09-30}
+    - {start: 2015-01-01, end: 2022-09-19, type: '(?i)\bnew\b|commercial|multi'}
+    - {start: 2015-01-01, end: 2022-09-19}
+
+  # Records never fetched as detail pages (approved 2026-12-16):
+  # unsubmitted temporary applications (25TMP-/26TMP-) cannot be opened through public search,
+  skip_records: '^\d{2}TMP-'
+  # and tier 4 is cut to construction-related records: types crosswalk.yaml marks non_permit
+  # (licenses, complaints, tree permits, records requests, plan reviews, pre-applications)
+  # are skipped. Types missing from the crosswalk are kept.
+  tier4_skip_non_permit: true
 
   # Detail-page tier: 3 high-signal, 4 other non-trade, 6 trade (5 and 7 are supplemental tabs).
   tiers:

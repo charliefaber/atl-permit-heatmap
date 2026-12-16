@@ -94,3 +94,16 @@ def test_expanded_in_html_flags_sections_still_hidden():
     assert expanded_in_html(opened) == []
     assert expanded_in_html(opened + closed) == ["Application Information"]
     assert expanded_in_html("<p>no collapsible sections</p>") == []
+
+
+def test_skip_reason():
+    from pipeline import classify
+    from pipeline.archive_accela import skip_reason
+    a = {"skip_records": r"^\d{2}TMP-", "tier4_skip_non_permit": True}
+    cw = classify.load()
+    assert skip_reason("26TMP-079141", "Residential New", 3, a, cw) == "temporary record number"
+    assert skip_reason("ZLA-202001032", "Business Licenses", 4, a, cw) == "not a construction permit"
+    assert skip_reason("BLR1-200100615", "Building Historical Permit", 4, a, cw) == "not a construction permit"
+    assert skip_reason("BB-202501874", "Residential Express", 4, a, cw) is None
+    assert skip_reason("XX-1", "Type Not In Crosswalk", 4, a, cw) is None
+    assert skip_reason("ZLA-202001032", "Business Licenses", 3, a, cw) is None

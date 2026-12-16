@@ -127,6 +127,20 @@ def priority_band(opened: str, record_type: str, bands: list[dict]) -> int:
     return len(bands)
 
 
+def skip_reason(record_id: str, record_type: str, tier: int, a: dict, crosswalk=None) -> str | None:
+    """Why a record is left out of a detail tier (None = fetch it)."""
+    if a.get("skip_records") and re.search(a["skip_records"], record_id or ""):
+        return "temporary record number"
+    if tier == 4 and a.get("tier4_skip_non_permit") and crosswalk is not None \
+            and crosswalk.known_type(record_type):
+        try:
+            if crosswalk.classify(record_id, record_type)["kind"] == "non_permit":
+                return "not a construction permit"
+        except KeyError:            # unknown legacy prefix: keep it
+            return None
+    return None
+
+
 def expanded_in_html(html: str) -> list[str]:
     """Collapsible sections present in saved HTML but still hidden (display: none)."""
     hidden = []
@@ -525,6 +539,14 @@ class Archiver:
             q += " AND opened <= ?"; params.append(self.args.end.isoformat())
         q = q.replace("SELECT record_id FROM", "SELECT record_id, opened, record_type FROM")
         rows = self.cp.db.execute(q + " ORDER BY opened DESC, record_id DESC", params).fetchall()
+        if tier in DETAIL_TIERS:
+            from pipeline import classify as _cw
+            cw = _cw.load() if tier == 4 and self.a.get("tier4_skip_non_permit") else None
+            kept = [r for r in rows if not skip_reason(r[0], r[2], tier, self.a, cw)]
+            if len(kept) != len(rows):
+                log.info("tier %d: %d of %d pending records skipped by skip_records / tier4_skip_non_permit",
+                         tier, len(rows) - len(kept), len(rows))
+            rows = kept
         bands = self.a.get("tier3_priority") or []
         if tier == 3 and bands:
             rows.sort(key=lambda r: priority_band(r[1], r[2], bands))  # stable: newest first within a band
