@@ -126,6 +126,26 @@ year) are flagged for manual review and left out of the dollar totals until chec
 A **teardown → rebuild** is a demolition followed by new construction on the same parcel
 (or the same address) within 36 months. The map counts these per hexagon and quarter.
 
+## Time windows, colors and rankings
+
+- **Time window.** The map shows totals for the month on the slider, the three months ending
+  there, or the year ending there (the default). One month of permits in one small hexagon is
+  often just one or two records, so the yearly window shows the pattern more reliably.
+  Change scores always cover the 12 months to the end of the latest complete quarter.
+- **Colors.** The color steps are set once for each metric and window length, from every
+  window of that length in fully archived months. A color therefore means the same amount in
+  2012 as in 2026, and each color covers a similar share of areas over time.
+- **Neighborhoods and NPUs.** Areas differ in size, so their totals are shown per 100 acres by
+  default (untick "per 100 acres" for the raw totals). Hexagons are all the same size.
+- **Categories, preset views and custom views.** Their change scores use the same rules as
+  above, computed in the reader's browser from the same monthly totals. They are not adjusted
+  for the system migration, which the published activity and value scores are.
+- **"What stands out"** ranks neighborhoods for the period on screen: the largest totals, the
+  largest increases and decreases against the previous period of the same length, and the
+  largest change scores. The increase and decrease lists only include neighborhoods whose
+  earlier total was at least the median of all neighborhoods, so a jump from 1 permit to 5
+  doesn't top the list. These are descriptions of the records, not explanations of them.
+
 ## Every year is included, unaltered
 
 The map covers every year the records exist, unchanged.

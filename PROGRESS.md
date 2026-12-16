@@ -48,6 +48,18 @@ New sessions: read SPEC.md, then this file.
   Bundle: main JS 674 KB gzip + MapLibre worker ~150 KB gzip; first view ~0.85 MB gzip in all.
   Checked in headless Chromium: desktop, 360 px, dark embed, the spec's builder example.
   Not done yet: Lighthouse run, Safari/iOS/Android/Firefox testing, hatch-pattern check (see Open questions).
+- **Explorer rework: data cubes + native MapLibre** (2026-12-16). Export writes one sparse binary
+  cube per geography (`pipeline/cube.py`, `web/src/cube.ts`) instead of one JSON file per
+  month/quarter/view: 6,222 data files -> 440, and the browser computes every time window,
+  category subset, color step and change score locally (a frame draws in ~0.7 ms; scrubbing and
+  play make no requests). deck.gl and h3-js removed: hexes are native MapLibre layers painted by
+  feature-state, under the basemap labels. Main bundle 672 -> 345 KB gzip; embeddable
+  `lib/atl-permit-map.js` ~1 MB -> 371 KB gzip (MapLibre worker now a sibling file). New: 1/3/12-month
+  windows (default 12), neighborhood/NPU choropleths (per 100 acres), teardown and housing-unit
+  metrics, change for category subsets, a citywide chart of the metric in the timeline, and a
+  "What stands out" panel. Browser change scores match `score.series_metrics` exactly (tested on
+  the same series) and the published tables on 16,666 of 16,666 r8 hex-quarters. Initial data
+  load 279 KB gzip (manifest + r8 cube = every month). 373 tests pass.
 
 ## Next
 0. Rerun `parse` -> `merge` -> `score` whenever the archive has grown (each is offline except
@@ -67,8 +79,7 @@ New sessions: read SPEC.md, then this file.
 - **Map reflects archive coverage.** Quarters whose tier-2 windows are not done show no permits
   (e.g. 2016Q2), and permit values exist for ~9% of permits, mostly recent detail pages, so value
   maps and value-change views lean high in recent quarters. Both improve as the archive fills.
-- **Low-value-coverage hatch.** The deck.gl FillStyleExtension pattern may render as a flat wash
-  rather than stripes; check visually and switch to an outline style if so.
+- ~~Low-value-coverage hatch~~: resolved 2026-12-16; the native MapLibre `fill-pattern` draws real stripes.
 - **Event dates are mostly not issue dates yet.** 91% of counted permits use the search-export
   date because their detail page (workflow "Issued" mark) is not archived; open data gives the
   issue date only while a record's status is still "Issued". Flag `event_date_not_issue_date`;
@@ -104,6 +115,28 @@ New sessions: read SPEC.md, then this file.
 - The open-data layer stopped updating on 2026-11-19 (it was reportedly nightly before).
 
 ## Decisions
+- **2026-12-16. Data cubes replace per-period files (spec Phase 3 deviation).** The spec's
+  `hex/r8/{quarter}.json`, `views/...` and per-hex series in `detail/` are replaced by
+  `cube/{geo}.{hash}.bin` (r7, r8, r9, neighborhood, npu: counts, weighted points, value,
+  value coverage, teardowns, units, the official Phase 2 change per quarter, hexagon outlines),
+  `cube/{geo}-cat.{hash}.bin` (the same by category, loaded on demand) and
+  `cube/view-{view}-{geo}.{hash}.bin` per preset. Why: every slider step was a request, and only
+  precomputed combinations could be shown. Files are content-hashed for immutable caching (spec
+  Phase 5 cache headers); `detail/` now holds top projects only. Format in `pipeline/cube.py`.
+- **2026-12-16. Time windows.** The slider still steps by month; the map sums the 1, 3 or 12 months
+  ending there (default 12: single-month r9 cells are mostly 1-2 permits). Color steps are pooled
+  per window length over fully covered months, computed in the browser. Change uses the latest
+  complete quarter (`as_of_quarter`), never the quarter in progress.
+- **2026-12-16. Change computed in the browser** for category subsets, preset views and custom
+  views (same rules as `series_metrics`). One difference, matching the published tables: a
+  trailing year with no activity is "no activity" (not drawn) rather than 0x. Browser-computed
+  scores are not transition-normalized; the legend says "computed in your browser".
+- **2026-12-16. `value_median` is not allowed in `views.yaml`.** A median over a window of months
+  needs the raw values; the custom builder computes window medians with DuckDB instead.
+- **2026-12-16. Area choropleths default to per 100 acres** (unequal areas), with a toggle for raw
+  totals; hexagons are equal-area and stay raw.
+- **2026-12-16. "What stands out" rankings** are neighborhood-level and descriptive; increase and
+  decrease lists require the earlier total to be at least the median of all neighborhoods.
 - **2026-12-16. Airport stays off the map.** Permits outside the city-limits polygon (most of
   Hartsfield-Jackson) stay in `permits` but not on the map, per the spec's boundary rule.
 - **2026-12-16. Exports are gitignored for now.** `web/public/data/` is rebuilt by `make export`

@@ -26,7 +26,9 @@ Serve `web/dist/` anywhere static. For a subpath, build with
 | `data-base-url` | URL of the `data/` folder | `data/` relative to the page |
 | `month` | `2024-07` | latest full month (the map plays up to it on load) |
 | `quarter` | `2024Q3` (shows its last month) | |
-| `metric` | `count`, `value`, `weighted`, `change`, `value_change` | `count` |
+| `metric` | `count`, `value`, `weighted`, `teardown`, `units`, `change`, `value_change` | `count` |
+| `window` | `1`, `3`, `12` (months ending at the date shown) | `12` |
+| `geo` | `hex`, `neighborhood`, `npu` | `hex` (resolution follows zoom) |
 | `height` | pixels or any CSS length | `600px` |
 | `theme` | `auto`, `light`, `dark` | `auto` |
 | `controls` | `full`, `minimal` (hides views, chips, builder) | `full` |
@@ -66,5 +68,16 @@ The frame reports its height; this listener resizes it:
 ## 3. Standalone
 
 `index.html` is the full explorer. The view state lives in the URL hash
-(`#t=2024-07&m=change&c=new,demo&z=13&lat=33.75&lng=-84.39&sel=<h3>&ly=b,t`), so any view is a
-link. `q=2024Q3` is still accepted. A link with a date opens there without the intro animation.
+(`#t=2024-07&w=3&m=change&c=new,demo&g=neighborhood&z=13&lat=33.75&lng=-84.39&sel=<h3>&ly=b,t`),
+so any view is a link. `q=2024Q3` is still accepted, and links made before time windows existed
+(no `w`) open with the one-month (`t=`) or three-month (`q=`) window they showed then. A link
+with a date opens there without the intro animation.
+
+## Caching
+
+The data files the map reads are `data/cube/*.bin`, named by a hash of their contents, so they
+can be cached forever (`Cache-Control: public, max-age=31536000, immutable`); `manifest.json`
+names the current ones and must always be revalidated (`no-cache`). The cube files are
+gzip-compressed by the export and the map unpacks them itself, so they work whether or not the
+host compresses them again. The component needs `DecompressionStream` (Chrome 80, Firefox 113,
+Safari 16.4 and later).

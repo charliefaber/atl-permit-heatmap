@@ -4,6 +4,7 @@
  */
 import type { AsyncDuckDB, AsyncDuckDBConnection } from "@duckdb/duckdb-wasm";
 import type { Manifest } from "./types";
+import { Cube } from "./cube";
 
 export const DIMENSIONS = ["category", "work_class", "occupancy_class", "use_type", "scope_tags", "neighborhood"] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
@@ -80,77 +81,35 @@ export function whereClause(b: BuilderState, valueCol: string): string {
   return parts.length ? parts.join(" AND ") : "TRUE";
 }
 
-export function builderSql(b: BuilderState, valueCol: string, res: 7 | 8 | 9, period: "quarter" | "month" = "quarter"): string {
-  const p = period === "month" ? "strftime(event_date, '%Y-%m')" : "quarter";
-  return `SELECT h3_r${res} AS h, ${p} AS quarter,
-      count(*)::DOUBLE AS n,
-      sum(CASE WHEN ${valueCol} > 0 THEN ${valueCol} END)::DOUBLE AS vs,
-      median(CASE WHEN ${valueCol} > 0 THEN ${valueCol} END)::DOUBLE AS vm,
-      count(CASE WHEN ${valueCol} > 0 THEN 1 END)::DOUBLE AS nv,
-      sum(coalesce(units_added, 0))::DOUBLE AS u,
-      sum(CASE WHEN teardown_rebuild THEN 1 ELSE 0 END)::DOUBLE AS td
-    FROM permits WHERE ${whereClause(b, valueCol)} AND h3_r${res} IS NOT NULL
+export type BuilderGeo = "r7" | "r8" | "r9" | "neighborhood" | "npu";
+
+const KEY_COL: Record<BuilderGeo, string> = { r7: "h3_r7", r8: "h3_r8", r9: "h3_r9", neighborhood: "neighborhood", npu: "npu" };
+
+/** Per (key, month): x = the metric (not for medians), n = permits, nv = permits with a value. */
+export function builderSql(b: BuilderState, valueCol: string, geo: BuilderGeo): string {
+  const key = KEY_COL[geo];
+  const x =
+    b.metric === "count" ? "count(*)"
+    : b.metric === "value_sum" ? `sum(CASE WHEN ${valueCol} > 0 THEN ${valueCol} ELSE 0 END)`
+    : b.metric === "units_added" ? "sum(coalesce(units_added, 0))"
+    : b.metric === "teardown" ? "sum(CASE WHEN teardown_rebuild THEN 1 ELSE 0 END)"
+    : "0";
+  return `SELECT ${key} AS h, strftime(event_date, '%Y-%m') AS month,
+      (${x})::DOUBLE AS x, count(*)::DOUBLE AS n,
+      count(CASE WHEN ${valueCol} > 0 THEN 1 END)::DOUBLE AS nv
+    FROM permits WHERE ${whereClause(b, valueCol)} AND ${key} IS NOT NULL
     GROUP BY ALL`;
 }
 
-export interface ChangeResult {
-  change: (number | null)[];
-  label: number[];
-  base: (number | null)[];
-}
+const monthLit = (m: string) => `'${m.replace(/[^0-9-]/g, "")}'`;
 
-/** Same rules as pipeline/score.py series_metrics: trailing-4 mean / long-run mean before the
- * trailing window, skipping partial-coverage quarters; "new activity" under the minimum. */
-export function changeSeries(s: (number | null)[], skip: Set<number>, t: number, minPerYear: number): ChangeResult {
-  const change: (number | null)[] = [];
-  const label: number[] = [];
-  const base: (number | null)[] = [];
-  for (let i = 0; i < s.length; i++) {
-    if (i < t - 1) {
-      change.push(null);
-      label.push(3);
-      base.push(null);
-      continue;
-    }
-    let tr = 0;
-    for (let k = i - t + 1; k <= i; k++) tr += s[k] ?? 0;
-    tr /= t;
-    let sum = 0;
-    let cnt = 0;
-    for (let j = 0; j < i - (t - 1); j++) {
-      if (skip.has(j)) continue;
-      sum += s[j] ?? 0;
-      cnt++;
-    }
-    if (cnt < 4) {
-      change.push(null);
-      label.push(3);
-      base.push(null);
-      continue;
-    }
-    const b = sum / cnt;
-    base.push(b);
-    if (b <= 0 || b * 4 < minPerYear) {
-      change.push(null);
-      label.push(tr > 0 ? 1 : 2);
-    } else {
-      change.push(tr / b);
-      label.push(0);
-    }
-  }
-  return { change, label, base };
-}
-
-export interface CustomLayer {
-  metric: BuilderMetric;
-  /** res -> h3 -> per-quarter metric values */
-  series: Record<7 | 8 | 9, Map<string, (number | null)[]>>;
-  coverage: Record<7 | 8 | 9, Map<string, (number | null)[]>>;
-  change: Record<7 | 8 | 9, Map<string, ChangeResult>>;
-  /** the same metric by month (the map's time steps) */
-  seriesM: Record<7 | 8 | 9, Map<string, (number | null)[]>>;
-  coverageM: Record<7 | 8 | 9, Map<string, (number | null)[]>>;
-  permits: number;
+/** Median value per key over a window of months (medians can't be summed from months). */
+export function medianSql(b: BuilderState, valueCol: string, geo: BuilderGeo, m0: string, m1: string): string {
+  const key = KEY_COL[geo];
+  return `SELECT ${key} AS h, median(${valueCol})::DOUBLE AS x
+    FROM permits WHERE ${whereClause(b, valueCol)} AND ${key} IS NOT NULL AND ${valueCol} > 0
+      AND strftime(event_date, '%Y-%m') BETWEEN ${monthLit(m0)} AND ${monthLit(m1)}
+    GROUP BY ALL`;
 }
 
 let engine: Promise<{ db: AsyncDuckDB; conn: AsyncDuckDBConnection }> | null = null;
@@ -182,79 +141,63 @@ async function startEngine(engineBase: URL, parquetUrl: string) {
   return { db, conn };
 }
 
-export async function runBuilder(
-  b: BuilderState,
-  m: Manifest,
-  engineBase: URL,
-  parquetUrl: string,
-): Promise<CustomLayer> {
+async function query<T>(engineBase: URL, parquetUrl: string, sql: string): Promise<T[]> {
   if (!engine) {
     engine = startEngine(engineBase, parquetUrl);
     engine.catch(() => (engine = null));
   }
   const { conn } = await engine;
-  const qs = m.quarters.map((x) => x.q);
-  const qi = new Map(qs.map((x, i) => [x, i]));
-  const skip = new Set(m.builder.skip_quarters.map((x) => qi.get(x)!));
+  return (await conn.query(sql)).toArray().map((r) => r.toJSON() as T);
+}
+
+/**
+ * A custom view as a cube aligned with a static cube's keys (for geometry and names):
+ * fields x, n, nv per occupied (key, month). Everything else (windows, bins, change,
+ * insights) then works exactly as for the precomputed views.
+ */
+export async function customCube(
+  b: BuilderState,
+  m: Manifest,
+  geo: BuilderGeo,
+  like: Cube,
+  engineBase: URL,
+  parquetUrl: string,
+): Promise<{ cube: Cube; permits: number }> {
   const col = valueColumn(m, b.vf);
-  const out: CustomLayer = {
-    metric: b.metric,
-    series: { 7: new Map(), 8: new Map(), 9: new Map() },
-    coverage: { 7: new Map(), 8: new Map(), 9: new Map() },
-    change: { 7: new Map(), 8: new Map(), 9: new Map() },
-    seriesM: { 7: new Map(), 8: new Map(), 9: new Map() },
-    coverageM: { 7: new Map(), 8: new Map(), 9: new Map() },
-    permits: 0,
-  };
-  const months = m.months.map((x) => x.m);
-  const mi = new Map(months.map((x, i) => [x, i]));
-  type Row = { h: string; quarter: string; n: number; vs: number | null; vm: number | null; nv: number; u: number; td: number };
-  const pick = (row: Row) =>
-    b.metric === "count" ? row.n
-    : b.metric === "value_sum" ? (row.vs ?? 0)
-    : b.metric === "value_median" ? row.vm
-    : b.metric === "units_added" ? row.u
-    : row.td;
-  for (const res of [8, 7, 9] as const) {
-    const t = await conn.query(builderSql(b, col, res, "month"));
-    for (const row of t.toArray() as Row[]) {
-      const i = mi.get(row.quarter);
-      if (i == null) continue;
-      if (!out.seriesM[res].has(row.h)) {
-        out.seriesM[res].set(row.h, new Array(months.length).fill(b.metric === "value_median" ? null : 0));
-        out.coverageM[res].set(row.h, new Array(months.length).fill(null));
-      }
-      out.seriesM[res].get(row.h)![i] = pick(row);
-      out.coverageM[res].get(row.h)![i] = row.n ? row.nv / row.n : null;
-    }
+  const rows = await query<{ h: string; month: string; x: number; n: number; nv: number }>(engineBase, parquetUrl, builderSql(b, col, geo));
+  const mi = new Map(m.months.map((x, i) => [x.m, i]));
+  const M = m.months.length;
+  const cells: [number, number, number, number][] = [];
+  let permits = 0;
+  for (const r of rows) {
+    const k = like.index.get(r.h);
+    const t = mi.get(r.month);
+    if (k == null || t == null) continue;
+    cells.push([k * M + t, r.x, r.n, r.nv]);
+    permits += r.n;
   }
-  for (const res of [8, 7, 9] as const) {
-    const t = await conn.query(builderSql(b, col, res));
-    const n = new Map<string, number[]>();
-    for (const row of t.toArray() as { h: string; quarter: string; n: number; vs: number | null; vm: number | null; nv: number; u: number; td: number }[]) {
-      const i = qi.get(row.quarter);
-      if (i == null) continue;
-      if (!out.series[res].has(row.h)) {
-        out.series[res].set(row.h, new Array(qs.length).fill(b.metric === "value_median" ? null : 0));
-        out.coverage[res].set(row.h, new Array(qs.length).fill(null));
-        n.set(row.h, new Array(qs.length).fill(0));
-      }
-      const v =
-        b.metric === "count" ? row.n
-        : b.metric === "value_sum" ? (row.vs ?? 0)
-        : b.metric === "value_median" ? row.vm
-        : b.metric === "units_added" ? row.u
-        : row.td;
-      out.series[res].get(row.h)![i] = v;
-      out.coverage[res].get(row.h)![i] = row.n ? row.nv / row.n : null;
-      if (res === 8) out.permits += row.n;
-    }
-    if (b.metric !== "value_median") {
-      for (const [h, s] of out.series[res]) {
-        const minBase = b.metric === "count" ? m.builder.min_baseline_per_year : 0;
-        out.change[res].set(h, changeSeries(s, skip, m.builder.trailing_quarters, minBase));
-      }
-    }
+  cells.sort((a, c) => a[0] - c[0]);
+  const pos = Uint32Array.from(cells, (c) => c[0]);
+  const f = (i: number) => Float64Array.from(cells, (c) => c[i]);
+  const cube = Cube.fromCells({ geo, keys: like.keys, months: M, quarters: m.quarters.length }, pos, { x: f(1), n: f(2), nv: f(3) });
+  return { cube, permits };
+}
+
+export async function customMedian(
+  b: BuilderState,
+  m: Manifest,
+  geo: BuilderGeo,
+  like: Cube,
+  m0: string,
+  m1: string,
+  engineBase: URL,
+  parquetUrl: string,
+): Promise<Float64Array> {
+  const rows = await query<{ h: string; x: number }>(engineBase, parquetUrl, medianSql(b, valueColumn(m, b.vf), geo, m0, m1));
+  const out = new Float64Array(like.K);
+  for (const r of rows) {
+    const k = like.index.get(r.h);
+    if (k != null) out[k] = r.x;
   }
   return out;
 }

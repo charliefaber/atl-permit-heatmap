@@ -4,7 +4,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from pipeline import export
-from pipeline.export import PUBLIC_SCHEMA, load_views, match, metric_series, project_entry
+from pipeline.export import PUBLIC_SCHEMA, load_views, match, project_entry, view_value
 
 
 def test_filter_grammar():
@@ -35,17 +35,25 @@ def _rec(q, cat="NEW_CONSTRUCTION", v=100_000.0, rid="A", units=2):
             "source_record_id": rid}
 
 
-def test_metric_series():
-    qs = ["2024Q1", "2024Q2"]
-    recs = [_rec("2024Q1", rid="A"), _rec("2024Q1", v=None, rid="B"), _rec("2024Q2", v=300_000.0, rid="C")]
-    sc = {"weights": {"NEW_CONSTRUCTION": 5}, "value_factor_scale": 10000, "unit_bonus_per_unit": 1,
-          "unit_bonus_cap": 20}
+def test_view_value():
     col = "value_for_metrics_2026usd"
-    assert metric_series(recs, "count", col, qs, sc, 3, {}, set()) == [2, 1]
-    assert metric_series(recs, "value_sum", col, qs, sc, 3, {}, set()) == [100_000.0, 300_000.0]
-    assert metric_series(recs, "value_median", col, qs, sc, 3, {}, set()) == [100_000.0, 300_000.0]
-    assert metric_series(recs, "units_added", col, qs, sc, 3, {}, set()) == [4, 2]
-    assert metric_series(recs, "teardown", col, qs, sc, 3, {}, {"C"}) == [0, 1]
+    r = _rec("2024Q1", v=250_000.0, units=3)
+    vec = (1, 7.5, 250_000.0, 1, 1, 3)
+    assert view_value(r, "count", col, vec) == 1
+    assert view_value(r, "value_sum", col, vec) == 250_000.0
+    assert view_value(_rec("2024Q1", v=None), "value_sum", col, vec) == 0
+    assert view_value(r, "units_added", col, vec) == 3
+    assert view_value(r, "teardown", col, vec) == 1
+    assert view_value(r, "weighted", col, vec) == 7.5
+    with pytest.raises(ValueError):
+        view_value(r, "value_median", col, vec)
+
+
+def test_value_median_views_are_rejected(tmp_path):
+    bad = tmp_path / "v.yaml"
+    bad.write_text("x:\n  label: x\n  metric: value_median\n")
+    with pytest.raises(ValueError):
+        load_views(str(bad))
 
 
 def test_project_entry_hides_residential_address():
@@ -89,11 +97,8 @@ def test_public_parquet_row_groups(tmp_path):
     assert [r["teardown_rebuild"] for r in t] == [False, False, True]
 
 
-def test_pooled_bins_and_detail_parent():
-    from pipeline.export import N_BINS, detail_parent, pooled_bins
-    b = pooled_bins(list(range(1, 701)) + [0, None, -5])
-    assert len(b) == N_BINS - 1 and b == sorted(b) and 90 < b[0] < 110
-    assert pooled_bins([0, None]) == []
+def test_detail_parent():
+    from pipeline.export import detail_parent
     import h3
     c9 = h3.latlng_to_cell(33.75, -84.39, 9)
     c8 = h3.cell_to_parent(c9, 8)
