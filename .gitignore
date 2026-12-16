@@ -7,3 +7,10 @@ __pycache__/
 .pytest_cache/
 node_modules/
 web/dist/
+
+# working notes, kept local
+/SPEC.md
+/PROGRESS.md
+/docs/RECON.md
+/docs/ARCHIVE_CHECK.md
+/docs/blog-post.md
