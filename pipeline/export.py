@@ -11,6 +11,7 @@ web/public/data/:
   manifest.json "bins"                color-bin breaks pooled over every fully covered quarter
   areas/neighborhoods.json, npu.json  simplified boundaries + per-area series
   areas/city.json                     city limits outline
+  areas/transit.json                  BeltLine, MARTA rail + stations, streetcar (map overlay)
   area_detail/{level}/{slug}.json     top projects per year for one neighborhood / NPU
   permits_public.parquet              public-safe rows for the custom-view builder
 and logs/export_report.md with real file sizes (raw and gzip).
@@ -362,6 +363,40 @@ def _round_coords(g, nd=5):
     return {"type": g["type"], "coordinates": r(g["coordinates"])}
 
 
+def write_transit(out, con):
+    """areas/transit.json: MARTA rail (one line per route, simplified), stations, streetcar and
+    BeltLine trails, for the map overlay. Source: pipeline/reference (City of Atlanta DPCD)."""
+    def src(name):
+        return os.path.join(REF, f"{name}.geojson").replace("\\", "/")
+    feats = []
+    rows = con.execute(f"""
+        SELECT SHORTNAME, any_value(LONGNAME), ST_AsGeoJSON(ST_Simplify(ST_LineMerge(ST_Union_Agg(geom)), 0.00003))
+        FROM ST_Read('{src("marta_rail_lines")}') GROUP BY SHORTNAME ORDER BY SHORTNAME""").fetchall()
+    for short, long_, gj in rows:
+        name = (long_ or short).split("-", 1)[-1].strip()
+        feats.append({"type": "Feature", "geometry": _round_coords(json.loads(gj)),
+                      "properties": {"kind": "rail", "line": short.title(), "name": f"MARTA {short.title()} Line ({name})"}})
+    rows = con.execute(f"""SELECT NAME, STATUS, ST_AsGeoJSON(ST_Simplify(geom, 0.00003))
+                           FROM ST_Read('{src("streetcar")}')""").fetchall()
+    for name, status, gj in rows:
+        feats.append({"type": "Feature", "geometry": _round_coords(json.loads(gj)),
+                      "properties": {"kind": "streetcar", "name": name or "Atlanta Streetcar", "status": status}})
+    rows = con.execute(f"""SELECT NAME, STATUS, TYPE, MILES, ST_AsGeoJSON(ST_Simplify(geom, 0.00003))
+                           FROM ST_Read('{src("beltline_trails")}') ORDER BY NAME, STATUS""").fetchall()
+    for name, status, typ, miles, gj in rows:
+        feats.append({"type": "Feature", "geometry": _round_coords(json.loads(gj)),
+                      "properties": {"kind": "beltline", "name": name, "status": status,
+                                     "built": status == "Completed", "main": typ == "Main",
+                                     "miles": rnd(miles, 1)}})
+    rows = con.execute(f"""SELECT STATION, ST_X(geom), ST_Y(geom) FROM ST_Read('{src("marta_rail_stations")}')
+                           ORDER BY STATION""").fetchall()
+    for name, x, y in rows:
+        feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [round(x, 5), round(y, 5)]},
+                      "properties": {"kind": "station", "name": (name or "").title().replace("Marta", "MARTA")}})
+    dump(os.path.join(out, "areas", "transit.json"), {"type": "FeatureCollection", "features": feats})
+    return len(feats)
+
+
 def write_city(out, con):
     src = os.path.join(REF, "city_limits.geojson").replace("\\", "/")
     gj = con.execute(f"""SELECT ST_AsGeoJSON(ST_SimplifyPreserveTopology(ST_Union_Agg(geom), 0.0002))
@@ -559,6 +594,7 @@ def main(argv=None):
     nf = write_areas(stage, con, "neighborhood", nb, recs, qs, names_of)
     nn = write_areas(stage, con, "npu", npu, recs, qs, names_of)
     write_city(stage, con)
+    print(f"transit overlay: {write_transit(stage, con)} features")
     print(f"areas: {nf} neighborhoods, {nn} NPUs")
 
     write_public_parquet(os.path.join(stage, "permits_public.parquet"), recs, qs, sc, vf_cap,

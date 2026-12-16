@@ -11,7 +11,7 @@ import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { H3HexagonLayer } from "@deck.gl/geo-layers";
 import { GeoJsonLayer } from "@deck.gl/layers";
-import { FillStyleExtension } from "@deck.gl/extensions";
+import { FillStyleExtension, PathStyleExtension } from "@deck.gl/extensions";
 import { cellToLatLng, cellToParent, getResolution } from "h3-js";
 import css from "./styles.css?inline";
 import { fetchJson } from "./data";
@@ -38,6 +38,7 @@ interface State {
   b: BuilderState | null;
   sel: string | null; // h3 index, or "n:Name" / "p:Name" for an area
   ov: Overlay;
+  ly: string[]; // map overlays shown: "b" BeltLine, "t" MARTA rail + streetcar
   z: number;
   lat: number;
   lng: number;
@@ -54,6 +55,13 @@ interface AreaFeature {
     series: Record<string, (number | null)[]> | null;
   };
 }
+interface TransitFeature {
+  type: "Feature";
+  geometry: { type: string; coordinates: unknown };
+  properties: { kind: "rail" | "streetcar" | "beltline" | "station"; name: string; line?: string; status?: string; built?: boolean; miles?: number };
+}
+const DEFAULT_LAYERS = ["b", "t"];
+
 interface AreaCollection {
   type: "FeatureCollection";
   features: AreaFeature[];
@@ -126,6 +134,7 @@ export class AtlPermitMap extends HTMLElement {
   private hexNames: Record<string, Record<string, string>> = {};
   private areas: Partial<Record<Exclude<Overlay, "">, AreaCollection>> = {};
   private city: unknown = null;
+  private transit: { type: "FeatureCollection"; features: TransitFeature[] } | null = null;
   private renderToken = 0;
   private playTimer: number | null = null;
   private reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -232,6 +241,11 @@ export class AtlPermitMap extends HTMLElement {
       <div class="seg metric" role="radiogroup" aria-label="Metric"></div>
       <div class="seg change-of" role="radiogroup" aria-label="Change of"></div>
       <div class="chips full-only" role="group" aria-label="Permit categories"></div>
+      <fieldset class="show-layers" aria-label="Map overlays">
+        <span class="muted">Show</span>
+        <label><input type="checkbox" value="b"> <i class="sw-line beltline"></i>BeltLine</label>
+        <label><input type="checkbox" value="t"> <i class="sw-line rail"></i>MARTA rail &amp; streetcar</label>
+      </fieldset>
       <div class="row full-only">
         <label class="field">Outlines
           <select class="overlay-picker">
@@ -292,6 +306,13 @@ export class AtlPermitMap extends HTMLElement {
     fetchJson<Record<string, Record<string, string>>>(this.base, "hex_names.json")
       .then((x) => (this.hexNames = x))
       .catch(() => {});
+    fetchJson<{ type: "FeatureCollection"; features: TransitFeature[] }>(this.base, "areas/transit.json")
+      .then((x) => {
+        this.transit = x;
+        this.updateLayers();
+        this.renderLegend();
+      })
+      .catch(() => {});
     fetchJson(this.base, "areas/city.json")
       .then((x) => {
         this.city = x;
@@ -327,6 +348,7 @@ export class AtlPermitMap extends HTMLElement {
       b: null,
       sel: null,
       ov: "",
+      ly: [...DEFAULT_LAYERS],
       z: ZOOM,
       lat: CENTER[1],
       lng: CENTER[0],
@@ -353,6 +375,7 @@ export class AtlPermitMap extends HTMLElement {
     if (out.v === "custom" && !out.b) out.v = "";
     const ov = p.get("ov");
     if (ov === "neighborhood" || ov === "npu") out.ov = ov;
+    if (p.has("ly")) out.ly = (p.get("ly") ?? "").split(",").filter((x) => x === "b" || x === "t");
     for (const k of ["z", "lat", "lng"] as const) {
       const n = Number(p.get(k));
       if (p.has(k) && Number.isFinite(n)) out[k] = n;
@@ -377,6 +400,7 @@ export class AtlPermitMap extends HTMLElement {
     if (s.v) p.set("v", s.v);
     if (s.v === "custom" && s.b) p.set("b", encodeBuilder(s.b));
     if (s.ov) p.set("ov", s.ov);
+    if ([...s.ly].sort().join(",") !== DEFAULT_LAYERS.join(",")) p.set("ly", s.ly.length ? s.ly.join(",") : "-");
     p.set("z", s.z.toFixed(2));
     p.set("lat", s.lat.toFixed(4));
     p.set("lng", s.lng.toFixed(4));
@@ -465,6 +489,13 @@ export class AtlPermitMap extends HTMLElement {
       this.render();
     });
 
+    this.$(".show-layers").addEventListener("change", (e) => {
+      const cb = e.target as HTMLInputElement;
+      this.state.ly = cb.checked ? [...new Set([...this.state.ly, cb.value])] : this.state.ly.filter((x) => x !== cb.value);
+      this.updateLayers();
+      this.renderLegend();
+      this.writeHash();
+    });
     const op = this.$<HTMLSelectElement>(".overlay-picker");
     op.addEventListener("change", () => {
       this.state.ov = op.value as Overlay;
@@ -657,6 +688,7 @@ export class AtlPermitMap extends HTMLElement {
       b.disabled = !b.dataset.public && s.v !== "";
     });
     this.$<HTMLSelectElement>(".overlay-picker").value = s.ov;
+    this.$(".show-layers").querySelectorAll<HTMLInputElement>("input").forEach((cb) => (cb.checked = s.ly.includes(cb.value)));
     if (s.v === "custom" && s.b) {
       this.fillBuilderForm(s.b);
       this.$<HTMLDetailsElement>(".builder").open = true;
@@ -710,7 +742,13 @@ export class AtlPermitMap extends HTMLElement {
       interleaved: false,
       layers: [],
       getTooltip: (info) => this.tooltip(info.object, info.layer?.id),
-      onClick: (info) => this.onMapClick(info.object, info.layer?.id),
+      onClick: (info) => {
+        // a click on a transit line or station selects what is underneath it
+        if (info.layer?.id.startsWith("tr-")) {
+          const under = this.overlay?.pickObject({ x: info.x, y: info.y, radius: 2, layerIds: ["areas", "hex"] });
+          this.onMapClick(under?.object, under?.layer?.id);
+        } else this.onMapClick(info.object, info.layer?.id);
+      },
     });
     map.addControl(this.overlay as unknown as maplibregl.IControl);
     map.on("error", (e: unknown) => {
@@ -792,6 +830,7 @@ export class AtlPermitMap extends HTMLElement {
           } as never),
         );
     }
+    layers.push(...this.transitLayers());
     const sel = this.state.sel;
     if (sel && !sel.includes(":"))
       layers.push(
@@ -829,6 +868,66 @@ export class AtlPermitMap extends HTMLElement {
       );
     }
     this.overlay.setProps({ layers: layers as never });
+  }
+
+  /** BeltLine and MARTA overlays, drawn above the hexes with a casing so they read on any color. */
+  private transitLayers(): unknown[] {
+    if (!this.transit) return [];
+    const dark = this.theme === "dark";
+    const ink: [number, number, number, number] = dark ? [242, 242, 242, 255] : [26, 26, 26, 255];
+    const casing: [number, number, number, number] = dark ? [10, 10, 10, 230] : [255, 255, 255, 235];
+    const pink: [number, number, number, number] = dark ? [247, 104, 161, 255] : [214, 30, 125, 255];
+    const of = (kinds: string[], pred: (f: TransitFeature) => boolean = () => true) =>
+      this.transit!.features.filter((f) => kinds.includes(f.properties.kind) && pred(f));
+    const showB = this.state.ly.includes("b");
+    const showT = this.state.ly.includes("t");
+    const out: unknown[] = [];
+    const lines = (id: string, data: TransitFeature[], color: typeof ink, width: number, dash?: [number, number]) =>
+      new GeoJsonLayer({
+        id,
+        data: data as never,
+        stroked: true,
+        filled: false,
+        pickable: !id.endsWith("-casing"),
+        getLineColor: color,
+        getLineWidth: width,
+        lineWidthUnits: "pixels",
+        lineCapRounded: true,
+        lineJointRounded: true,
+        ...(dash ? { extensions: [new PathStyleExtension({ dash: true })], getDashArray: dash, dashJustified: true } : {}),
+      } as never);
+    if (showB) {
+      const built = of(["beltline"], (f) => !!f.properties.built);
+      const planned = of(["beltline"], (f) => !f.properties.built);
+      out.push(lines("tr-beltline-planned-casing", planned, casing, 5));
+      out.push(lines("tr-beltline-planned", planned, pink, 2.5, [3, 2]));
+      out.push(lines("tr-beltline-casing", built, casing, 7));
+      out.push(lines("tr-beltline", built, pink, 4));
+    }
+    if (showT) {
+      const rail = of(["rail"]);
+      const car = of(["streetcar"]);
+      out.push(lines("tr-rail-casing", [...rail, ...car], casing, 6));
+      out.push(lines("tr-rail", rail, ink, 3));
+      out.push(lines("tr-streetcar", car, ink, 2.5, [2, 1.5]));
+      out.push(
+        new GeoJsonLayer({
+          id: "tr-stations",
+          data: of(["station"]) as never,
+          pointType: "circle",
+          filled: true,
+          stroked: true,
+          pickable: true,
+          getFillColor: casing,
+          getLineColor: ink,
+          getPointRadius: 4.5,
+          pointRadiusUnits: "pixels",
+          getLineWidth: 2,
+          lineWidthUnits: "pixels",
+        } as never),
+      );
+    }
+    return out;
   }
 
   private isValueMetric(): boolean {
@@ -1030,7 +1129,20 @@ export class AtlPermitMap extends HTMLElement {
     const scope = this.state.v === "custom" ? "Custom view" : this.state.v ? this.currentView()?.label : this.state.c.length ? this.state.c.map((c) => CATEGORY_SHORT[c]).join(", ") : "All permits";
     el.innerHTML = `<p class="legend-title">${esc(this.metricName())}</p>
       <p class="muted legend-scope">${esc(scope ?? "")} · per hexagon (${HEX_SIZE[this.res]})${this.binNote ? ` · ${this.binNote}` : ""}</p>
-      <ul>${items.map((i) => `<li><span class="sw${i.hatch ? " hatch" : ""}" style="${i.color ? `background:${i.color}` : ""}"></span>${esc(i.label)}</li>`).join("")}</ul>`;
+      <ul>${items.map((i) => `<li><span class="sw${i.hatch ? " hatch" : ""}" style="${i.color ? `background:${i.color}` : ""}"></span>${esc(i.label)}</li>`).join("")}</ul>
+      ${this.overlayLegend()}`;
+    // keep the detail panel (top right) clear of the legend (bottom right)
+    this.style.setProperty("--legend-h", `${el.offsetHeight}px`);
+  }
+
+  private overlayLegend(): string {
+    if (!this.transit || !this.state.ly.length) return "";
+    const items: string[] = [];
+    if (this.state.ly.includes("b"))
+      items.push(`<li><i class="sw-line beltline"></i>BeltLine (open)</li><li><i class="sw-line beltline planned"></i>BeltLine (planned)</li>`);
+    if (this.state.ly.includes("t"))
+      items.push(`<li><i class="sw-line rail"></i>MARTA rail <i class="sw-dot"></i>station</li><li><i class="sw-line rail dashed"></i>Streetcar</li>`);
+    return `<ul class="legend-overlays">${items.join("")}</ul>`;
   }
 
   private showStatus(kind: "loading" | "empty" | "error", msg = "", retry?: () => void) {
@@ -1083,6 +1195,15 @@ export class AtlPermitMap extends HTMLElement {
           Change vs. avg: ${ratio(ser?.change[i])}`,
         className: "atl-tip",
       };
+    }
+    if (layerId?.startsWith("tr-")) {
+      const p = (obj as TransitFeature).properties;
+      const detail =
+        p.kind === "beltline" ? `BeltLine trail · ${p.built ? "open" : (p.status ?? "planned").toLowerCase()}${p.miles ? ` · ${p.miles} mi` : ""}`
+        : p.kind === "station" ? "MARTA rail station"
+        : p.kind === "streetcar" ? "Atlanta Streetcar"
+        : "MARTA heavy rail";
+      return { html: `<strong>${esc(p.name)}</strong><br>${esc(detail)}`, className: "atl-tip" };
     }
     if (layerId !== "hex") return null;
     const c = obj as Cell;

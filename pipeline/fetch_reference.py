@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import sys
 import time
 from datetime import date
 
@@ -26,12 +27,20 @@ UA = {"User-Agent": "atl-permit-heatmap/0.1 (research)"}
 DPCD = "https://gis.atlantaga.gov/dpcd/rest/services/OpenDataService1/MapServer"
 LAYERS = {1: "city_limits", 2: "council_districts", 3: "neighborhoods", 4: "npu", 6: "zip"}
 KEEP = ["NAME", "NPU", "ACRES", "GEOTYPE"]
+# Map overlays: City of Atlanta DPCD transportation reference layers (BeltLine, MARTA, streetcar).
+TRANSPORT = "https://gis.atlantaga.gov/dpcd/rest/services/ReferenceData/Transportation/MapServer"
+TRANSIT_LAYERS = {
+    0: ("marta_rail_stations", ["STATION", "STN_CODE"]),
+    1: ("marta_rail_lines", ["SHORTNAME", "LONGNAME", "ROUTECOLOR"]),
+    2: ("beltline_trails", ["NAME", "STATUS", "TYPE", "MILES"]),
+    3: ("streetcar", ["NAME", "STATUS", "TYPE"]),
+}
 
 
-def fetch_layer(layer_id: int) -> dict:
+def fetch_layer(layer_id: int, service: str = DPCD, keep: list[str] = KEEP) -> dict:
     feats, offset = [], 0
     while True:
-        r = requests.get(f"{DPCD}/{layer_id}/query", headers=UA, timeout=120, params={
+        r = requests.get(f"{service}/{layer_id}/query", headers=UA, timeout=120, params={
             "where": "1=1", "outFields": "*", "outSR": 4326, "f": "geojson",
             "resultOffset": offset, "resultRecordCount": 1000, "geometryPrecision": 6})
         r.raise_for_status()
@@ -42,7 +51,7 @@ def fetch_layer(layer_id: int) -> dict:
         offset += len(page)
         time.sleep(1)
     for f in feats:
-        f["properties"] = {k: v for k, v in (f.get("properties") or {}).items() if k in KEEP}
+        f["properties"] = {k: v for k, v in (f.get("properties") or {}).items() if k in keep}
     return {"type": "FeatureCollection", "features": feats}
 
 
@@ -66,8 +75,22 @@ def fetch_cpi(first_year=1999) -> list[dict]:
              "partial_year": len(v) < 12} for y, v in sorted(monthly.items())]
 
 
-def main():
+def fetch_transit():
+    for lid, (name, keep) in TRANSIT_LAYERS.items():
+        fc = fetch_layer(lid, TRANSPORT, keep)
+        with open(os.path.join(REF, f"{name}.geojson"), "w", encoding="utf-8") as f:
+            json.dump(fc, f, separators=(",", ":"))
+        print(name, len(fc["features"]))
+        time.sleep(1)
+
+
+def main(argv=None):
+    """`--only transit` refreshes just the BeltLine/MARTA/streetcar overlays."""
+    argv = sys.argv[1:] if argv is None else argv
     os.makedirs(REF, exist_ok=True)
+    fetch_transit()
+    if argv[:2] == ["--only", "transit"]:
+        return
     for lid, name in LAYERS.items():
         fc = fetch_layer(lid)
         with open(os.path.join(REF, f"{name}.geojson"), "w", encoding="utf-8") as f:
@@ -92,9 +115,13 @@ Downloaded {date.today().isoformat()} by `pipeline/fetch_reference.py`.
 | neighborhoods.geojson | {DPCD}/3 (Neighborhoods, official) |
 | npu.geojson | {DPCD}/4 (NPU) |
 | zip.geojson | {DPCD}/6 (USPSZip) |
+| marta_rail_stations.geojson | City of Atlanta DPCD, {TRANSPORT}/0 (MARTARailStations) |
+| marta_rail_lines.geojson | {TRANSPORT}/1 (MARTARailLines) |
+| beltline_trails.geojson | {TRANSPORT}/2 (BeltLineTrails) |
+| streetcar.geojson | {TRANSPORT}/3 (StreetCarLine) |
 | cpi_u_annual.csv | BLS CPI-U U.S. city average, all items, NSA (CUUR0000SA0); annual mean of the monthly values published (BLS skipped some months, e.g. during the 2025 federal shutdown; `months` gives the count). `partial_year` marks a year with fewer than 12 months published. |
 
-Fields kept: {", ".join(KEEP)}. Coordinates are WGS84 (EPSG:4326), 6 decimals.
+Boundary fields kept: {", ".join(KEEP)}; transit layers keep the fields listed in `TRANSIT_LAYERS`. Coordinates are WGS84 (EPSG:4326), 6 decimals.
 """)
 
 
