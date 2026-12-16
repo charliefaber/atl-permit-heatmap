@@ -40,6 +40,7 @@ class Crosswalk:
             for s in st[verdict]:
                 self.status[str(s).strip().lower()] = verdict
         self.duplicates = {s.lower() for s in r["duplicate_statuses"]}
+        self.blank_legacy_before = r.get("blank_status_ambiguous_before")
         self.public = c(r["public_owner"])
         self.major_reno_value = float(r["major_renovation_value_2026usd"])
 
@@ -100,9 +101,12 @@ class Crosswalk:
         return [k for k, rx in self.tags.items() if rx.search(text or "")]
 
     # -------------------------------------------------------------- status
-    def status_verdict(self, status: str | None) -> str:
-        """issued | ambiguous | not_issued | duplicate | unmapped"""
+    def status_verdict(self, status: str | None, record_date=None) -> str:
+        """issued | ambiguous | not_issued | duplicate | unmapped. A blank status on a record
+        dated before `blank_status_ambiguous_before` (legacy conversions) is ambiguous."""
         s = (status or "").strip().lower()
+        if not s and record_date and self.blank_legacy_before and record_date < self.blank_legacy_before:
+            return "ambiguous"
         if s in self.duplicates:
             return "duplicate"
         return self.status.get(s, "unmapped")

@@ -2,7 +2,7 @@
 
 Build the site with `make web-build` (or `make docker`). It produces:
 
-- `web/dist/`: the standalone site (`index.html`, `methodology.html`, `data/`, `duckdb/`)
+- `web/dist/`: the standalone site (`index.html`, `methodology.html`, `data/`), about 15 MB
 - `web/dist/lib/atl-permit-map.js`: the web component as one ES module (plus lazy chunks)
 
 Serve `web/dist/` anywhere static. For a subpath, build with
@@ -10,12 +10,10 @@ Serve `web/dist/` anywhere static. For a subpath, build with
 
 ## GitHub Pages (or any static blog host)
 
-`make site` builds the public version into `web/dist-public/`: the map without the
-custom-view builder, so neither the 77 MB DuckDB engine nor the permit-level parquet ships
-(about 13 MB in all). It adds `.nojekyll` so Pages serves every file as is. Paths are
+`make site` builds `web/dist/` and adds `.nojekyll` so Pages serves every file as is. Paths are
 relative, so the folder works under any subpath:
 
-1. `make site`, then copy `web/dist-public/` into your Pages repository as, for example,
+1. `make site`, then copy `web/dist/` into your Pages repository as, for example,
    `atl-permits/`, and push.
 2. In the post (Markdown allows raw HTML):
 
@@ -46,13 +44,11 @@ returning readers revalidate files (cheap: the data file names change only when 
 | `data-base-url` | URL of the `data/` folder | `data/` relative to the page |
 | `month` | `2024-07` | latest full month (the map plays up to it on load) |
 | `quarter` | `2024Q3` (shows its last month) | |
-| `metric` | `count`, `value`, `weighted`, `teardown`, `units`, `change`, `value_change` | `count` |
-| `window` | `1`, `3`, `12` (months ending at the date shown) | `12` |
-| `geo` | `hex`, `neighborhood`, `npu` | `hex` (resolution follows zoom) |
+| `metric` | `count`, `value`, `change` | `count` |
+| `geo` | `hex` (grid), `neighborhood` | `hex` (cell size follows zoom) |
 | `height` | pixels or any CSS length | `600px` |
 | `theme` | `auto`, `light`, `dark` | `auto` |
-| `controls` | `full`, `minimal` (hides views, chips, builder) | `full` |
-| `engine-base-url` | folder with the DuckDB-WASM files | `../duckdb/` from the data URL |
+| `controls` | `full`, `minimal` (metric buttons only) | `full` |
 | `methodology-url` | link in the detail panel | `../methodology.html` from the data URL |
 | `share-url` | page URL used by "Copy link" | the current page |
 | `intro` | `off` skips the load-time animation | plays, unless a date is given or the reader prefers reduced motion |
@@ -88,10 +84,10 @@ The frame reports its height; this listener resizes it:
 ## 3. Standalone
 
 `index.html` is the full explorer. The view state lives in the URL hash
-(`#t=2024-07&w=3&m=change&c=new,demo&g=neighborhood&z=13&lat=33.75&lng=-84.39&sel=<h3>&ly=b,t`),
-so any view is a link. `q=2024Q3` is still accepted, and links made before time windows existed
-(no `w`) open with the one-month (`t=`) or three-month (`q=`) window they showed then. A link
-with a date opens there without the intro animation.
+(`#t=2024-07&m=change&c=new,demo&g=neighborhood&z=13&lat=33.75&lng=-84.39&sel=<h3>`),
+so any view is a link; the map shows the 12 months ending at `t`. `q=2024Q3` is still
+accepted. Older links with options that no longer exist (`w`, `v`, `b`, `ly`, `pa`, other
+metrics) open the nearest view. A link with a date opens there without the intro animation.
 
 ## Caching
 

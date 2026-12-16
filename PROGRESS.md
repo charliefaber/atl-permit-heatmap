@@ -73,6 +73,16 @@ New sessions: read SPEC.md, then this file.
   instead of hatching. Descriptions are no longer exported anywhere. `make site` builds
   `web/dist-public/` (no builder, no DuckDB, no permit parquet; 12.8 MB) for GitHub Pages;
   tested embedded by iframe in a mock blog at a subpath.
+- **Pared-down explorer** (2026-12-16): three metrics (Permits, Value, Change), six permit
+  types, Grid or Neighborhood, a fixed 12-month window, search, "What stands out", copy link
+  and table. Removed: weighted / teardown / housing-unit metrics (units had no data: they come
+  only from detail pages), value change, preset views, NPU, per-acre toggle, outline picker,
+  layer toggles, 1/3-month windows and the custom builder with DuckDB-WASM (site 101 -> 14.6
+  MB). Old links fall back to the nearest view. `docs/GUIDE.md` is the reader's guide.
+- **2009 fix** (2026-12-16): 11K records converted from the previous system (Apr 2009-2010)
+  have a blank status and were dropped as not issued, so mid-2009 showed ~100 permits a month.
+  `crosswalk.blank_status_ambiguous_before: 2011-01-01` counts them as ambiguous; 2009 now
+  19,716 permits (was 9,552), 844,664 scored.
 
 ## Next
 0. Rerun `parse` -> `merge` -> `score` whenever the archive has grown (each is offline except
@@ -129,6 +139,11 @@ New sessions: read SPEC.md, then this file.
 - The open-data layer stopped updating on 2026-11-19 (it was reportedly nightly before).
 
 ## Decisions
+- **2026-12-16. One build, no builder** (supersedes the separate public build): the custom
+  view builder and DuckDB-WASM are removed; `permits_public.parquet` is still exported for
+  local analysis but not shipped (`web/scripts/prune-public.mjs`). Spec deviation.
+- **2026-12-16. Fixed 12-month window and three metrics** for ease of use; weighted activity
+  remains the basis of the change score, and teardowns appear in the detail panel.
 - **2026-12-16. Permit descriptions are not published** (SPEC Phase 3 allowed scrubbed ones).
   Legacy descriptions run names and phone numbers into other text (a contractor's name, then a
   phone number glued to a preceding digit), which the scrubber missed in 867 public rows. `description` is now in

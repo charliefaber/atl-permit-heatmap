@@ -162,6 +162,15 @@ def test_status(status, verdict):
     assert CW.status_verdict(status) == verdict
 
 
+def test_blank_status_counts_only_for_legacy_conversions():
+    from datetime import date
+    assert CW.status_verdict("", date(2009, 7, 1)) == "ambiguous"
+    assert CW.status_verdict(None, date(2010, 12, 31)) == "ambiguous"
+    assert CW.status_verdict("", date(2021, 3, 1)) == "not_issued"
+    assert CW.status_verdict("", None) == "not_issued"
+    assert CW.status_verdict("VOID", date(2009, 7, 1)) == "not_issued"
+
+
 def test_status_lists_do_not_overlap():
     st = CW.raw["status"]
     seen = {}

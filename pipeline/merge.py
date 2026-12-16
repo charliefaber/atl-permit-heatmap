@@ -174,7 +174,7 @@ def build(cfg, cw, log=print, census=True):
         except KeyError as e:
             report["unmapped"][str(e)] += 1
             continue
-        verdict = cw.status_verdict(status)
+        verdict = cw.status_verdict(status, s and s.get("search_date"))
         w = wf.get(rid, [])
         wd = workflow_dates(w)
         insps = insp.get(rid, [])

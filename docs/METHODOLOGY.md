@@ -56,8 +56,7 @@ resolution 8), with larger cells (resolution 7, about 5 km²) farther out and sm
 (resolution 9, about 0.1 km²) close in. Zoomed out, the map shades the city as a smooth
 gradient that blends neighboring cells to show where activity concentrates; zoomed in, each
 cell is a circle whose area is proportional to its value. Change scores are always circles,
-colored by direction. Neighborhood and NPU (Neighborhood Planning Unit) totals use the
-city's official boundaries.
+colored by direction. Neighborhood totals use the city's official boundaries.
 
 To protect privacy, nothing published shows a residential house number: addresses appear
 only as a block ("700 block Brookline St SW"). Owner, applicant and contractor names are
@@ -87,14 +86,14 @@ block more than a water-heater replacement. So each permit earns **points**:
   than with construction. This applies only to the weighted index: the dollar figures
   below never fill in missing values.
 
-A hexagon's **weighted activity** for a quarter is the sum of the points of all permits
+An area's **weighted activity** for a quarter is the sum of the points of all permits
 issued there that quarter.
 
 ### Change
 
 The **change score** compares the last four quarters with what is normal for that place:
 
-**change = average weighted activity over the last 4 quarters ÷ the hexagon's long-run
+**change = average weighted activity over the last 4 quarters ÷ the area's long-run
 quarterly average before them**
 
 A change of 1.0 means "about as busy as usual", 2.0 means twice as busy, 0.5 half. The
@@ -110,13 +109,9 @@ Alongside the activity index, the map shows dollars, in 2026 dollars (adjusted w
 US consumer price index, CPI-U):
 
 - **Total value:** the sum of project values. No cap, the real number.
-- **Median value:** the typical project's value.
-- **Value coverage:** the share of permits that have a usable value. Areas and quarters
-  where fewer than half do are drawn with a hatched pattern: treat their dollar figures
-  as incomplete.
-- **Value change:** total value over the last four quarters ÷ the long-run average, like
-  the change score.
-- For neighborhoods and NPUs, **value per acre**, since they differ a lot in size.
+- **Value coverage:** the share of permits that have a usable value. Where fewer than half
+  do, neighborhoods are hatched and circles are drawn as hollow rings: treat their dollar
+  figures as incomplete.
 
 Where a permit has both the value the applicant declared and the city's own calculated
 value, we use the city's calculation. Values under $100 are placeholders and count as
@@ -129,22 +124,22 @@ year) are flagged for manual review and left out of the dollar totals until chec
 ### Teardowns
 
 A **teardown → rebuild** is a demolition followed by new construction on the same parcel
-(or the same address) within 36 months. The map counts these per hexagon and quarter.
+(or the same address) within 36 months. Each area's detail panel counts them.
 
 ## Time windows, colors and rankings
 
-- **Time window.** The map shows totals for the month on the slider, the three months ending
-  there, or the year ending there (the default). One month of permits in one small hexagon is
-  often just one or two records, so the yearly window shows the pattern more reliably.
-  Change scores always cover the 12 months to the end of the latest complete quarter.
-- **Colors.** The color steps are set once for each metric and window length, from every
-  window of that length in fully archived months. A color therefore means the same amount in
-  2012 as in 2026, and each color covers a similar share of areas over time.
-- **Neighborhoods and NPUs.** Areas differ in size, so their totals are shown per 100 acres by
-  default (untick "per 100 acres" for the raw totals). Hexagons are all the same size.
-- **Categories, preset views and custom views.** Their change scores use the same rules as
-  above, computed in the reader's browser from the same monthly totals. They are not adjusted
-  for the system migration, which the published activity and value scores are.
+- **Time window.** The map always shows the 12 months ending at the month on the slider. One
+  month of permits in one small grid cell is often just one or two records; a year shows the
+  pattern reliably and evens out the seasons. Change scores cover the 12 months to the end of
+  the latest complete quarter.
+- **Colors.** The color steps are set once for each metric, from every 12-month window in
+  fully archived months. A color therefore means the same amount in 2012 as in 2026, and each
+  color covers a similar share of areas over time.
+- **Neighborhoods.** They differ a lot in size, so neighborhood colors are per 100 acres.
+  Totals in the lists and the detail panel are plain totals. Grid cells are all the same size.
+- **Permit types.** Picking types (for example New and Demolition) recomputes every number,
+  including change scores, from the same monthly totals. Change scores for a subset of types
+  are not adjusted for the 2026 system migration; the all-permits scores are.
 - **"What stands out"** ranks neighborhoods for the period on screen: the largest totals, the
   largest increases and decreases against the previous period of the same length, and the
   largest change scores. The increase and decrease lists only include neighborhoods whose
@@ -179,18 +174,21 @@ The map covers every year the records exist, unchanged.
   (2009–2014 and from late 2022, with a gap from late 2024 to late 2025). For other years
   values come only from permit detail pages, and older records (before about 2009) almost
   never have one. Dollar maps for those years are incomplete. Check the coverage hatching.
+- **2009 conversions.** Records converted from the city's previous system between April
+  2009 and 2010 often carry no status at all. We count them, like the other converted
+  records, rather than lose most of a year.
 - **Issue dates.** Where we have not saved a permit's detail page, we don't know its exact
   issue date, and we use the date shown in the city's search results instead. That is
   usually the application or last-update date, so a permit can land in a nearby quarter.
 - **Classification is rule-based.** Categories come from the permit type and keywords in
   the description. Some permits will be misclassified, especially old ones with short
   descriptions.
-- **The ranking of "hottest" areas is sensitive to the weights.** We check this by
+- **The ranking of the most active areas is sensitive to the weights.** We check this by
   recomputing the top 20 areas with all weights equal and with no value factor. The
   validation report gives the overlap. When fewer than half the top areas survive a
   variant, we say so there, and the map's top areas should be read as indicative.
 - **Geocoding is imperfect.** About 8% of addresses could not be matched, and some
   matches are approximate. Unmatched permits count toward citywide totals but not toward
-  any hexagon.
+  any area.
 - **Permits are not construction.** A permit shows intent and approval, not that work
   happened or finished. Some permits expire unused, and some work is done without one.

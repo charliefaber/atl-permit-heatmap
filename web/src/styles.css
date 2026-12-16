@@ -248,3 +248,8 @@ th, td { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: lef
 .narrow .legend { bottom: 112px; }
 .narrow .tl-side .qlabel { font-size: 12px; }
 .narrow .timeline { gap: 6px; padding: 6px 8px; }
+
+/* section labels in the control panel */
+.step { margin: 10px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2); }
+.step:first-child { margin-top: 0; }
+.step .muted { font-weight: 400; text-transform: none; letter-spacing: 0; }

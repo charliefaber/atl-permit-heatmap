@@ -5,16 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && vite build --mode lib",
-    "build:public": "tsc --noEmit && vite build --mode public --outDir dist-public --emptyOutDir && node scripts/prune-public.mjs",
+    "build": "tsc --noEmit && vite build && vite build --mode lib && node scripts/prune-public.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
-    "predev": "node scripts/copy-duckdb.mjs",
-    "prebuild": "node scripts/copy-duckdb.mjs"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@duckdb/duckdb-wasm": "^1.33.1-dev57.0",
-    "apache-arrow": "^21.2.0",
     "maplibre-gl": "^6.22.0",
     "marked": "^18.4.2"
   },

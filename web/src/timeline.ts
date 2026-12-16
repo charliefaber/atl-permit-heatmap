@@ -6,7 +6,6 @@
 import type { QuarterMeta } from "./types";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-export const WINDOWS = [1, 3, 12] as const;
 
 export function monthName(m: string): string {
   const [y, mo] = m.split("-");
@@ -28,7 +27,6 @@ export interface TimelineOpts {
   months: { m: string; qi: number }[];
   quarters: QuarterMeta[];
   onInput: (t: number) => void;
-  onWindow: (w: number) => void;
   onPlay: () => void;
 }
 
@@ -83,9 +81,6 @@ export class Timeline {
       </div>
       <div class="tl-side">
         <div class="qlabel" aria-hidden="true"></div>
-        <div class="seg win" role="radiogroup" aria-label="Time window">
-          ${WINDOWS.map((w) => `<button role="radio" data-w="${w}" aria-checked="false" title="${w === 1 ? "One month" : `${w} months ending at the slider`}">${w === 12 ? "1 yr" : `${w} mo`}</button>`).join("")}
-        </div>
       </div>`;
     this.barsIn = root.querySelector(".tl-bars.in")!;
     this.barsOut = root.querySelector(".tl-bars.out")!;
@@ -94,10 +89,6 @@ export class Timeline {
     this.label = root.querySelector(".qlabel")!;
     this.slider.addEventListener("input", () => o.onInput(Number(this.slider.value)));
     root.querySelector(".play")!.addEventListener("click", () => o.onPlay());
-    root.querySelector(".win")!.addEventListener("click", (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
-      if (b) o.onWindow(Number(b.dataset.w));
-    });
   }
 
   /** Citywide monthly totals of the metric on the map. */
@@ -106,16 +97,12 @@ export class Timeline {
     this.draw();
   }
 
-  setPosition(t: number, w: number, label: string, windowEnabled = true) {
+  setPosition(t: number, w: number, label: string) {
     this.t = t;
     this.w = w;
     this.slider.value = String(t);
     this.slider.setAttribute("aria-valuetext", label);
     this.label.textContent = label;
-    this.root.querySelectorAll<HTMLButtonElement>(".win button").forEach((b) => {
-      b.setAttribute("aria-checked", String(Number(b.dataset.w) === w));
-      b.disabled = !windowEnabled;
-    });
     const t0 = Math.max(0, t - w + 1);
     this.win.setAttribute("x", String(t0 - 0.5));
     this.win.setAttribute("width", String(t - t0 + 1));

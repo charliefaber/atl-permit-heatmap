@@ -276,6 +276,11 @@ scope_tags:
 major_renovation_value_2026usd: 250000
 
 # Status -> issued? Matching ignores case. "ambiguous" counts as issued but is flagged.
+# Records converted from the pre-Accela system between April 2009 and 2010 often carry no
+# status at all (11K of them, mostly BB- building and trade permits). Before this date a blank
+# status is 'ambiguous' (counted, like 'Converted'); after it, blank stays 'not_issued'.
+blank_status_ambiguous_before: 2011-01-01
+
 status:
   issued: [Issued, CO Issued, TCO Issued, Closed, Close, Closed - Passed, Closed - Approved,
            Complete, Completed, Finaled, Final, Substantially Complete, No CO Required,

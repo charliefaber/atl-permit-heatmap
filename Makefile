@@ -56,8 +56,7 @@ dev: web/node_modules/.package-lock.json web/public/data/manifest.json   ## Phas
 web-build: web/node_modules/.package-lock.json export   ## static site in web/dist/, component in web/dist/lib/
 	cd web && npm run build
 
-site: web/node_modules/.package-lock.json web/public/data/manifest.json   ## public site (no builder) in web/dist-public/: make site BASE_PATH=/atl-permits/
-	cd web && npm run build:public
+site: web-build   ## the site to publish is web/dist/ (copy it to GitHub Pages)
 
 docker: web/public/data/manifest.json   ## static build served by nginx at http://localhost:8080/
 	docker compose up --build -d

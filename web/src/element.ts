@@ -1,15 +1,15 @@
 /**
  * <atl-permit-map>: the explorer as a self-contained web component (shadow DOM).
  *
- * Attributes: data-base-url, quarter, month, metric, window (1|3|12), geo (hex|neighborhood|npu),
+ * Attributes: data-base-url, quarter, month, metric (count|value|change), geo (hex|neighborhood),
  * height, theme (auto|light|dark), controls (full|minimal), embed (boolean: iframe chrome),
  * sync-url (boolean: mirror the view state in location.hash), intro ("off" to skip the
- * load-time animation), engine-base-url (DuckDB-WASM files; default ../duckdb/ from the data),
- * share-url, methodology-url.
+ * load-time animation), share-url, methodology-url.
  *
- * Data flow: prepare() loads whatever the view needs (cube files, geometry) once; draw() is
- * synchronous and computes everything on screen from cubes in memory, so scrubbing, playing,
- * changing the window or the categories never waits on the network.
+ * The map always shows the 12 months ending at the slider. Data flow: prepare() loads whatever
+ * the view needs (cube files, geometry) once; draw() is synchronous and computes everything on
+ * screen from cubes in memory, so scrubbing, playing or changing permit types never waits on
+ * the network.
  */
 import maplibreCss from "maplibre-gl/dist/maplibre-gl.css?inline";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
@@ -19,40 +19,25 @@ import { fetchJson } from "./data";
 import { Cube, fetchCubeBuffer, h3Res } from "./cube";
 import { LABEL, breaksFrom, changeAll, movers, topN, type ChangeAll, type ChangeCfg } from "./analysis";
 import { MapView, NEW_BIN, areaFeatures, bounds, gridFeatures, type FC, type Feature } from "./mapview";
-import { Timeline, WINDOWS, windowLabel, monthName } from "./timeline";
+import { Timeline, windowLabel, monthName } from "./timeline";
 import { CATEGORY_COLORS, CHANGE_BREAKS, changeScale, sequentialScale, type Scale, type Theme } from "./color";
 import { CATEGORY_LABEL, CATEGORY_SHORT, esc, money, num, pct, ratio } from "./format";
 import { sparkline } from "./sparkline";
-import {
-  BUILDER_METRICS, DIMENSIONS, METRIC_LABEL, customCube, customMedian, decodeBuilder, emptyBuilder, encodeBuilder,
-  type BuilderState, type Dimension,
-} from "./builder";
-import type { AreaProps, Geo, Manifest, Project, ViewMeta } from "./types";
+import type { AreaProps, Geo, Manifest, Project } from "./types";
 
-/** Public build (`npm run build:public`): no custom-view builder, so no query engine and no
- * permit-level download ship with the site. */
-const LEAN = import.meta.env.VITE_LEAN === "1";
-
-type Metric = "count" | "value" | "weighted" | "teardown" | "units" | "change";
-type ChangeOf = "activity" | "value";
-type GeoMode = "hex" | "neighborhood" | "npu";
+type Metric = "count" | "value" | "change";
+type GeoMode = "hex" | "neighborhood";
 type Overlay = "" | "neighborhood" | "npu";
 type Kind = "money" | "int" | "float";
 type AreaLevel = "neighborhood" | "npu";
 
 interface State {
-  t: number; // month index into manifest.months: the end of the time window
-  w: number; // window length in months
+  t: number; // month index into manifest.months: the end of the 12-month window
   m: Metric;
-  cv: ChangeOf;
-  c: string[]; // category filter
-  v: string; // "" = all permits, a view id, or "custom"
-  b: BuilderState | null;
+  c: string[]; // permit-type filter
   g: GeoMode;
-  pa: boolean; // areas: per 100 acres
   sel: string | null; // h3 index, or "n:Name" / "p:Name"
-  ov: Overlay;
-  ly: string[]; // map overlays shown: "b" BeltLine, "t" MARTA rail + streetcar
+  ov: Overlay; // area outlines over the grid (set when an area is selected)
   z: number;
   lat: number;
   lng: number;
@@ -61,7 +46,6 @@ interface State {
 /** What the map shows, independent of time and geography. */
 interface Spec {
   id: string;
-  source: "main" | "view" | "custom";
   fields: string[]; // summed over the window for the map
   changeFields: string[]; // the quarterly series change is computed on
   n: string[]; // permits, for value coverage
@@ -70,7 +54,6 @@ interface Spec {
   name: string;
   official: "chg" | "vchg" | null; // the published Phase 2 change can be used as is
   needsCat: boolean;
-  median: boolean;
   value: boolean;
 }
 
@@ -87,7 +70,8 @@ interface Frame {
   q: number;
 }
 
-const DEFAULT_LAYERS = ["b", "t"];
+/** Months summed for the map: a year smooths out one-off permits and seasons. */
+const WINDOW = 12;
 const CENTER: [number, number] = [-84.41, 33.765];
 const ZOOM = 11;
 const resForZoom = (z: number) => (z < 10 ? 7 : z < 12 ? 8 : 9);
@@ -103,35 +87,12 @@ const STYLE: Record<Theme, string> = {
   dark: "https://tiles.openfreemap.org/styles/dark",
 };
 const METRICS: { id: Metric; label: string; title: string }[] = [
-  { id: "count", label: "Permits", title: "Issued permits" },
-  { id: "value", label: "Value ($)", title: "Total permit value, 2026 dollars" },
-  { id: "weighted", label: "Weighted", title: "Weighted activity: big projects count for more (see methodology)" },
-  { id: "teardown", label: "Teardown → rebuild", title: "New construction on a lot demolished in the previous 36 months" },
-  { id: "units", label: "Housing units", title: "Dwelling units added by new residential construction" },
-  { id: "change", label: "Change vs. long-run avg", title: "Last 12 months compared with each area's own long-run average" },
+  { id: "count", label: "Permits", title: "Number of building permits issued" },
+  { id: "value", label: "Value ($)", title: "Total declared project value, in 2026 dollars" },
+  { id: "change", label: "Change", title: "The last 12 months compared with each area's own long-run average" },
 ];
-const METRIC_NAME: Record<Exclude<Metric, "change">, string> = {
-  count: "Permits",
-  value: "Permit value",
-  weighted: "Weighted activity",
-  teardown: "Teardown → rebuilds",
-  units: "Housing units added",
-};
+const METRIC_NAME: Record<Exclude<Metric, "change">, string> = { count: "Permits", value: "Permit value" };
 const LEVEL_FILE: Record<AreaLevel, string> = { neighborhood: "neighborhoods", npu: "npu" };
-const DIM_LABEL: Record<Dimension, string> = {
-  category: "Category",
-  work_class: "Work class",
-  occupancy_class: "Occupancy",
-  use_type: "Use type",
-  scope_tags: "Scope (any of)",
-  neighborhood: "Neighborhood",
-};
-const VF_LABEL: Record<string, string> = {
-  default: "Best available (default)",
-  valuation_declared: "Declared value",
-  valuation_calculated: "Calculated value",
-  fees_total: "Fees paid",
-};
 const CAT_SHORT_URL: Record<string, string> = { NEW_CONSTRUCTION: "new", DEMOLITION: "demo", MAJOR_RENOVATION: "reno", ADDITION: "add", TRADE: "trade", OTHER: "other" };
 const CAT_FROM_URL = Object.fromEntries(Object.entries(CAT_SHORT_URL).map(([k, v]) => [v, k]));
 
@@ -159,8 +120,6 @@ export class AtlPermitMap extends HTMLElement {
   // data
   private files = new Map<string, Promise<Cube>>(); // url -> cube
   private cats = new Map<string, Promise<void>>(); // geo -> cat sections attached to its core cube
-  private customs = new Map<string, Promise<{ cube: Cube; permits: number }>>();
-  private medians = new Map<string, Float64Array | Promise<Float64Array>>();
   private areaGeo = new Map<AreaLevel, Promise<FC>>();
   private perAcre = new Map<AreaLevel, Float64Array>();
   private changes = new Map<string, ChangeAll>();
@@ -268,49 +227,22 @@ export class AtlPermitMap extends HTMLElement {
       <button class="icon toggle-controls" aria-expanded="true" aria-label="Show or hide controls">☰</button>
     </header>
     <div class="body">
-      <label class="field full-only">View
-        <select class="view-picker" aria-label="Preset view"></select>
-      </label>
-      <p class="view-desc muted full-only"></p>
-      <div class="seg metric" role="radiogroup" aria-label="Metric"></div>
-      <div class="seg change-of" role="radiogroup" aria-label="Change of"></div>
-      <div class="chips full-only" role="group" aria-label="Permit categories"></div>
-      <div class="row full-only geo-row">
-        <div class="seg geo" role="radiogroup" aria-label="Show by">
-          <span class="muted">By</span>
-          <button role="radio" data-g="hex">Grid</button>
-          <button role="radio" data-g="neighborhood">Neighborhood</button>
-          <button role="radio" data-g="npu">NPU</button>
-        </div>
-        <label class="inline per-acre"><input type="checkbox" class="pa"> per 100 acres</label>
+      <p class="step">Show</p>
+      <div class="seg metric" role="radiogroup" aria-label="What to show"></div>
+      <p class="step full-only">Permit types <span class="muted">(none selected = all)</span></p>
+      <div class="chips full-only" role="group" aria-label="Permit types"></div>
+      <p class="step full-only">Map by</p>
+      <div class="seg geo full-only" role="radiogroup" aria-label="Map by">
+        <button role="radio" data-g="hex">Grid</button>
+        <button role="radio" data-g="neighborhood">Neighborhood</button>
       </div>
+      <label class="field full-only">Find a neighborhood
+        <input class="search" type="search" list="nbhd-list" placeholder="e.g. Kirkwood" autocomplete="off">
+        <datalist id="nbhd-list"></datalist>
+      </label>
       <details class="insights full-only" open>
         <summary>What stands out</summary>
         <div class="insights-body" aria-live="polite"></div>
-      </details>
-      <details class="layers-box full-only">
-        <summary>Map layers &amp; search</summary>
-        <fieldset class="show-layers" aria-label="Map overlays">
-          <label><input type="checkbox" value="b"> <i class="sw-line beltline"></i>BeltLine</label>
-          <label><input type="checkbox" value="t"> <i class="sw-line rail"></i>MARTA rail &amp; streetcar</label>
-        </fieldset>
-        <div class="row">
-          <label class="field outline-field">Outlines
-            <select class="overlay-picker">
-              <option value="">None</option>
-              <option value="neighborhood">Neighborhoods</option>
-              <option value="npu">NPUs</option>
-            </select>
-          </label>
-          <label class="field grow">Find a neighborhood
-            <input class="search" type="search" list="nbhd-list" placeholder="e.g. Kirkwood" autocomplete="off">
-            <datalist id="nbhd-list"></datalist>
-          </label>
-        </div>
-      </details>
-      <details class="builder full-only"${LEAN ? " hidden" : ""}>
-        <summary>Build your own view</summary>
-        <form class="builder-form"></form>
       </details>
       <div class="row actions">
         <button class="btn copy-link">Copy link to this view</button>
@@ -381,33 +313,21 @@ export class AtlPermitMap extends HTMLElement {
     const out: Partial<State> = {};
     const t = this.periodIndex(this.getAttribute("month") ?? this.getAttribute("quarter"));
     if (t >= 0) out.t = t;
-    const m = this.getAttribute("metric");
-    if (m === "value_change") {
-      out.m = "change";
-      out.cv = "value";
-    } else if (m === "value_sum") out.m = "value";
-    else if (m && METRICS.some((x) => x.id === m)) out.m = m as Metric;
-    const w = Number(this.getAttribute("window"));
-    if ((WINDOWS as readonly number[]).includes(w)) out.w = w;
+    const m = metricFrom(this.getAttribute("metric"));
+    if (m) out.m = m;
     const g = this.getAttribute("geo");
-    if (g === "hex" || g === "neighborhood" || g === "npu") out.g = g;
+    if (g === "hex" || g === "neighborhood") out.g = g;
     return out;
   }
 
   private initialState(): State {
     const s: State = {
       t: this.latestMonth(),
-      w: 12,
       m: "count",
-      cv: "activity",
       c: [],
-      v: "",
-      b: null,
       g: "hex",
-      pa: true,
       sel: null,
       ov: "",
-      ly: [...DEFAULT_LAYERS],
       z: ZOOM,
       lat: CENTER[1],
       lng: CENTER[0],
@@ -425,25 +345,14 @@ export class AtlPermitMap extends HTMLElement {
     const out: Partial<State> = {};
     const t = this.periodIndex(p.get("t") ?? p.get("q"));
     if (t >= 0) out.t = t;
-    const w = Number(p.get("w"));
-    if ((WINDOWS as readonly number[]).includes(w)) out.w = w;
-    else if (p.has("t") || p.has("q")) out.w = p.has("q") ? 3 : 1; // links from before windows existed
-    const m = p.get("m");
-    if (m && METRICS.some((x) => x.id === m)) out.m = m as Metric;
-    if (p.get("cv") === "value") out.cv = "value";
+    // older links may carry w, cv, v, b, pa, ly or retired metrics: they open the nearest view
+    const m = metricFrom(p.get("m"));
+    if (m) out.m = m;
     const c = p.get("c");
     if (c) out.c = c.split(",").map((x) => CAT_FROM_URL[x]).filter((x): x is string => !!x);
-    const v = p.get("v");
-    if (v && ((v === "custom" && !LEAN) || this.manifest.views.some((x) => x.id === v))) out.v = v;
-    const b = p.get("b");
-    if (b) out.b = decodeBuilder(b);
-    if (out.v === "custom" && !out.b) out.v = "";
-    const g = p.get("g");
-    if (g === "neighborhood" || g === "npu") out.g = g;
-    if (p.get("pa") === "0") out.pa = false;
+    if (p.get("g") === "neighborhood") out.g = "neighborhood";
     const ov = p.get("ov");
     if (ov === "neighborhood" || ov === "npu") out.ov = ov;
-    if (p.has("ly")) out.ly = (p.get("ly") ?? "").split(",").filter((x) => x === "b" || x === "t");
     for (const k of ["z", "lat", "lng"] as const) {
       const n = Number(p.get(k));
       if (p.has(k) && Number.isFinite(n)) out[k] = n;
@@ -477,16 +386,10 @@ export class AtlPermitMap extends HTMLElement {
     const s = this.state;
     const p = new URLSearchParams();
     p.set("t", this.manifest.months[s.t].m);
-    if (s.w !== 12) p.set("w", String(s.w));
     p.set("m", s.m);
-    if (s.m === "change" && s.cv === "value") p.set("cv", "value");
     if (s.c.length) p.set("c", s.c.map((c) => CAT_SHORT_URL[c]).join(","));
-    if (s.v) p.set("v", s.v);
-    if (s.v === "custom" && s.b) p.set("b", encodeBuilder(s.b));
     if (s.g !== "hex") p.set("g", s.g);
-    if (s.g !== "hex" && !s.pa) p.set("pa", "0");
     if (s.ov) p.set("ov", s.ov);
-    if ([...s.ly].sort().join(",") !== DEFAULT_LAYERS.join(",")) p.set("ly", s.ly.length ? s.ly.join(",") : "-");
     p.set("z", s.z.toFixed(2));
     p.set("lat", s.lat.toFixed(4));
     p.set("lng", s.lng.toFixed(4));
@@ -520,49 +423,24 @@ export class AtlPermitMap extends HTMLElement {
 
   private buildControls() {
     const m = this.manifest;
-    const vp = this.$<HTMLSelectElement>(".view-picker");
-    vp.innerHTML =
-      `<option value="">All permits</option>` +
-      m.views.map((v) => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join("") +
-      `<option value="custom" disabled>Custom view</option>`;
-    vp.addEventListener("change", () => {
-      this.state.v = vp.value;
-      this.render();
-    });
-
+    this.$(".metric").innerHTML = METRICS.map((x) => `<button role="radio" data-m="${x.id}" title="${esc(x.title)}">${esc(x.label)}</button>`).join("");
     this.$(".metric").addEventListener("click", (e) => {
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
       if (!b) return;
       this.state.m = b.dataset.m as Metric;
       this.render();
     });
-    const co = this.$(".change-of");
-    co.innerHTML = `<span class="muted">of</span><button data-cv="activity" role="radio">Activity</button><button data-cv="value" role="radio">Value</button>`;
-    co.addEventListener("click", (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
-      if (!b) return;
-      this.state.cv = b.dataset.cv as ChangeOf;
-      this.render();
-    });
-
-    this.$(".chips").innerHTML =
-      m.categories
-        .map(
-          (c) =>
-            `<button class="chip" data-c="${c}" aria-pressed="false" title="${esc(CATEGORY_LABEL[c])}"><i style="--sw:${CATEGORY_COLORS.light[c]}"></i>${esc(CATEGORY_SHORT[c])}</button>`,
-        )
-        .join("") +
-      `<button class="chip public" data-public="1" aria-pressed="false" title="Projects owned by public bodies">Public / institutional</button>`;
+    this.$(".chips").innerHTML = m.categories
+      .map(
+        (c) =>
+          `<button class="chip" data-c="${c}" aria-pressed="false" title="${esc(CATEGORY_LABEL[c])}"><i style="--sw:${CATEGORY_COLORS.light[c]}"></i>${esc(CATEGORY_SHORT[c])}</button>`,
+      )
+      .join("");
     this.$(".chips").addEventListener("click", (e) => {
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
       if (!b) return;
-      if (b.dataset.public) {
-        this.state.v = this.state.v === "public_projects" ? "" : "public_projects";
-      } else {
-        const c = b.dataset.c!;
-        this.state.c = this.state.c.includes(c) ? this.state.c.filter((x) => x !== c) : [...this.state.c, c];
-        if (this.state.v === "public_projects") this.state.v = "";
-      }
+      const c = b.dataset.c!;
+      this.state.c = this.state.c.includes(c) ? this.state.c.filter((x) => x !== c) : [...this.state.c, c];
       this.render();
     });
 
@@ -572,24 +450,6 @@ export class AtlPermitMap extends HTMLElement {
       this.state.g = b.dataset.g as GeoMode;
       this.render();
     });
-    this.$<HTMLInputElement>(".pa").addEventListener("change", (e) => {
-      this.state.pa = (e.target as HTMLInputElement).checked;
-      this.render();
-    });
-
-    this.$(".show-layers").addEventListener("change", (e) => {
-      const cb = e.target as HTMLInputElement;
-      this.state.ly = cb.checked ? [...new Set([...this.state.ly, cb.value])] : this.state.ly.filter((x) => x !== cb.value);
-      this.view?.setOverlays(this.state.ly.includes("b"), this.state.ly.includes("t"));
-      this.renderLegend();
-      this.writeHash();
-    });
-    const op = this.$<HTMLSelectElement>(".overlay-picker");
-    op.addEventListener("change", () => {
-      this.state.ov = op.value as Overlay;
-      this.render();
-    });
-
     this.$("#nbhd-list").innerHTML = m.dimensions.neighborhood.map((n) => `<option value="${esc(n)}"></option>`).join("");
     const search = this.$<HTMLInputElement>(".search");
     search.addEventListener("change", () => this.flyToArea("neighborhood", search.value));
@@ -616,149 +476,19 @@ export class AtlPermitMap extends HTMLElement {
         this.state.t = t;
         this.render();
       },
-      onWindow: (w) => {
-        this.stopIntro(false);
-        this.state.w = w;
-        this.render();
-      },
       onPlay: () => this.togglePlay(),
     });
-    this.buildBuilderForm();
   }
 
-  private buildBuilderForm() {
-    const m = this.manifest;
-    const f = this.$<HTMLFormElement>(".builder-form");
-    const years = m.quarters.map((x) => Number(x.q.slice(0, 4)));
-    const y0 = Math.min(...years);
-    const y1 = Math.max(...years);
-    const dimHtml = DIMENSIONS.map((d) => {
-      const opts = (m.dimensions[d] ?? []).map((v) => `<option value="${esc(v)}">${esc(d === "category" ? CATEGORY_LABEL[v] ?? v : v)}</option>`).join("");
-      return `<fieldset class="dim" data-dim="${d}">
-        <legend>${DIM_LABEL[d]}</legend>
-        <select multiple size="${Math.min(5, (m.dimensions[d] ?? []).length)}" aria-label="${DIM_LABEL[d]}">${opts}</select>
-        <label class="inline"><input type="checkbox" class="exclude"> exclude selected</label>
-      </fieldset>`;
-    }).join("");
-    f.innerHTML = `
-      <p class="muted">Runs in your browser over every public permit record (about 9 MB, loaded once).</p>
-      ${dimHtml}
-      <fieldset><legend>Value (2026 $)</legend>
-        <div class="row"><input name="vmin" type="number" min="0" step="1000" placeholder="min" aria-label="Minimum value">
-        <input name="vmax" type="number" min="0" step="1000" placeholder="max" aria-label="Maximum value"></div>
-        <label class="field">Value field <select name="vf">${Object.keys(m.value_fields).map((k) => `<option value="${k}">${VF_LABEL[k] ?? k}</option>`).join("")}</select></label>
-      </fieldset>
-      <fieldset><legend>Years</legend>
-        <div class="row"><input name="y0" type="number" min="${y0}" max="${y1}" placeholder="${y0}" aria-label="From year">
-        <input name="y1" type="number" min="${y0}" max="${y1}" placeholder="${y1}" aria-label="To year"></div>
-      </fieldset>
-      <label class="field">Min. units added <input name="umin" type="number" min="0" step="1" aria-label="Minimum units added"></label>
-      <label class="field">Metric <select name="metric">${BUILDER_METRICS.map((k) => `<option value="${k}">${METRIC_LABEL[k]}</option>`).join("")}</select></label>
-      <p class="muted">Pick “Change vs. long-run avg” above to compare with each area's own history.</p>
-      <div class="row"><button class="btn primary" type="submit">Show on map</button><button class="btn" type="reset">Clear</button></div>
-      <p class="builder-status muted" role="status"></p>`;
-    f.addEventListener("submit", (e) => {
-      e.preventDefault();
-      this.state.b = this.readBuilderForm();
-      this.state.v = "custom";
-      this.render();
-    });
-    f.addEventListener("reset", () => {
-      if (this.state.v !== "custom") return;
-      this.state.v = "";
-      this.state.b = null;
-      setTimeout(() => this.render());
-    });
-  }
-
-  private readBuilderForm(): BuilderState {
-    const f = this.$<HTMLFormElement>(".builder-form");
-    const b = emptyBuilder();
-    f.querySelectorAll<HTMLFieldSetElement>("fieldset.dim").forEach((fs) => {
-      const d = fs.dataset.dim as Dimension;
-      const vals = [...fs.querySelector("select")!.selectedOptions].map((o) => o.value);
-      if (!vals.length) return;
-      if (fs.querySelector<HTMLInputElement>(".exclude")!.checked) b.exc[d] = vals;
-      else b.inc[d] = vals;
-    });
-    const fd = new FormData(f);
-    const n = (k: string) => {
-      const v = fd.get(k);
-      return v === null || v === "" ? undefined : Number(v);
-    };
-    b.vmin = n("vmin");
-    b.vmax = n("vmax");
-    b.umin = n("umin");
-    b.y0 = n("y0");
-    b.y1 = n("y1");
-    b.metric = (fd.get("metric") as BuilderState["metric"]) ?? "count";
-    b.vf = (fd.get("vf") as string) ?? "default";
-    return b;
-  }
-
-  private fillBuilderForm(b: BuilderState) {
-    const f = this.$<HTMLFormElement>(".builder-form");
-    f.querySelectorAll<HTMLFieldSetElement>("fieldset.dim").forEach((fs) => {
-      const d = fs.dataset.dim as Dimension;
-      const exc = b.exc[d] ?? [];
-      const vals = new Set([...(b.inc[d] ?? []), ...exc]);
-      fs.querySelectorAll("option").forEach((o) => (o.selected = vals.has(o.value)));
-      fs.querySelector<HTMLInputElement>(".exclude")!.checked = exc.length > 0;
-    });
-    const set = (k: string, v: unknown) => {
-      const el = f.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | null;
-      if (el) el.value = v == null ? "" : String(v);
-    };
-    set("vmin", b.vmin);
-    set("vmax", b.vmax);
-    set("umin", b.umin);
-    set("y0", b.y0);
-    set("y1", b.y1);
-    set("metric", b.metric);
-    set("vf", b.vf);
-  }
-
-  /** Normalizes state combinations and reflects state in every control. */
+  /** Reflects state in every control. */
   private syncControls() {
     const s = this.state;
-    const view = this.currentView();
-    // presets and custom views map one metric: offer it and its change
-    if (s.v && s.m !== "change") s.m = "count";
-    if (s.v || s.m === "teardown" || s.m === "units") s.c = s.v ? s.c : [];
-    const metricBtns =
-      s.v === "" ? METRICS : [
-        { id: "count" as Metric, label: this.layerMetricName(), title: "" },
-        { id: "change" as Metric, label: "Change vs. long-run avg", title: METRICS[5].title },
-      ];
-    this.$(".metric").innerHTML = metricBtns
-      .map((x) => `<button role="radio" data-m="${x.id}" aria-checked="${s.m === x.id}"${x.title ? ` title="${esc(x.title)}"` : ""}>${esc(x.label)}</button>`)
-      .join("");
-    const co = this.$(".change-of");
-    co.hidden = !(s.m === "change" && s.v === "");
-    co.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.cv === s.cv)));
-    const vp = this.$<HTMLSelectElement>(".view-picker");
-    vp.querySelector<HTMLOptionElement>('option[value="custom"]')!.disabled = s.v !== "custom";
-    vp.value = s.v;
-    this.$(".view-desc").textContent = s.v === "custom" ? "Your custom view (see “Build your own view”)." : (view?.description ?? "");
-    const noCats = s.v !== "" || s.m === "teardown" || s.m === "units";
-    this.$(".chips").querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
-      const on = b.dataset.public ? s.v === "public_projects" : s.c.includes(b.dataset.c!);
-      b.setAttribute("aria-pressed", String(on));
-      b.disabled = !b.dataset.public && noCats;
-    });
+    this.$(".metric").querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.m === s.m)));
+    this.$(".chips").querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.setAttribute("aria-pressed", String(s.c.includes(b.dataset.c!))));
     this.$(".geo").querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.g === s.g)));
-    this.$(".per-acre").hidden = s.g === "hex" || s.m === "change";
-    this.$<HTMLInputElement>(".pa").checked = s.pa;
-    this.$(".outline-field").hidden = s.g !== "hex";
-    this.$<HTMLSelectElement>(".overlay-picker").value = s.ov;
-    this.$(".show-layers").querySelectorAll<HTMLInputElement>("input").forEach((cb) => (cb.checked = s.ly.includes(cb.value)));
-    if (s.v === "custom" && s.b) {
-      this.fillBuilderForm(s.b);
-      this.$<HTMLDetailsElement>(".builder").open = true;
-    }
     const [t0, t1] = this.window();
     const change = s.m === "change";
-    this.timeline?.setPosition(s.t, change ? 12 : s.w, change ? `${monthName(this.manifest.months[s.t].m)}` : windowLabel(this.manifest.months, t0, t1), !change);
+    this.timeline?.setPosition(s.t, WINDOW, change ? `${monthName(this.manifest.months[s.t].m)}` : windowLabel(this.manifest.months, t0, t1));
     // period flags for the months on screen
     const qs = new Set<number>();
     for (let t = t0; t <= t1; t++) qs.add(this.monthQ[t]);
@@ -774,59 +504,27 @@ export class AtlPermitMap extends HTMLElement {
     }
   }
 
-  private currentView(): ViewMeta | undefined {
-    return this.manifest.views.find((v) => v.id === this.state.v);
-  }
-
-  private layerMetricName(): string {
-    const s = this.state;
-    if (s.v === "custom") return METRIC_LABEL[s.b?.metric ?? "count"] ?? "Value";
-    return METRIC_LABEL[this.currentView()?.metric ?? "count"] ?? "Value";
-  }
-
   // ------------------------------------------------------------------ spec, geography, time
 
   private spec(): Spec {
     const s = this.state;
-    if (s.v === "") {
-      const cats = s.m === "teardown" || s.m === "units" ? [] : s.c;
-      const of = (f: string) => (cats.length ? cats.map((c) => `${f}.${c}`) : [f]);
-      const base = s.m === "change" ? (s.cv === "value" ? "v" : "w") : ({ count: "n", value: "v", weighted: "w", teardown: "td", units: "u" } as const)[s.m];
-      const fields = of(base);
-      const name = s.m === "change"
-        ? `Change in ${s.cv === "value" ? "permit value" : "weighted activity"} vs. long-run average`
-        : METRIC_NAME[s.m];
-      return {
-        id: `main|${s.m}|${s.cv}|${cats.join(",")}`,
-        source: "main",
-        fields,
-        changeFields: fields,
-        n: of("n"),
-        nv: of("nv"),
-        kind: base === "v" ? "money" : base === "w" ? "float" : "int",
-        name: cats.length && s.m !== "change" ? `${name}: ${cats.map((c) => CATEGORY_SHORT[c]).join(", ")}` : name,
-        official: s.m === "change" && !cats.length ? (s.cv === "value" ? "vchg" : "chg") : null,
-        needsCat: cats.length > 0,
-        median: false,
-        value: base === "v" && s.m !== "change",
-      };
-    }
-    const metric = s.v === "custom" ? (s.b?.metric ?? "count") : (this.currentView()?.metric ?? "count");
-    const money = metric === "value_sum" || metric === "value_median";
-    const label = METRIC_LABEL[metric] ?? "Value";
+    const cats = s.c;
+    const of = (f: string) => (cats.length ? cats.map((c) => `${f}.${c}`) : [f]);
+    // change compares weighted activity, so one tower outweighs a dozen water heaters
+    const base = s.m === "change" ? "w" : s.m === "value" ? "v" : "n";
+    const fields = of(base);
+    const name = s.m === "change" ? "Change vs. long-run average" : METRIC_NAME[s.m];
     return {
-      id: s.v === "custom" ? `custom|${encodeBuilder(s.b!)}` : `view|${s.v}`,
-      source: s.v === "custom" ? "custom" : "view",
-      fields: ["x"],
-      changeFields: ["x"],
-      n: ["n"],
-      nv: ["nv"],
-      kind: money ? "money" : metric === "weighted" ? "float" : "int",
-      name: s.m === "change" ? `Change in ${label.toLowerCase()} vs. long-run average` : label,
-      official: null,
-      needsCat: false,
-      median: metric === "value_median",
-      value: money && s.m !== "change",
+      id: `main|${s.m}|${cats.join(",")}`,
+      fields,
+      changeFields: fields,
+      n: of("n"),
+      nv: of("nv"),
+      kind: base === "v" ? "money" : base === "w" ? "float" : "int",
+      name: cats.length ? `${name}: ${cats.map((c) => CATEGORY_SHORT[c]).join(", ")}` : name,
+      official: s.m === "change" && !cats.length ? "chg" : null,
+      needsCat: cats.length > 0,
+      value: base === "v",
     };
   }
 
@@ -842,7 +540,7 @@ export class AtlPermitMap extends HTMLElement {
       const end = this.lastMonthOf(this.changeQuarter());
       return [Math.max(0, end - 11), end];
     }
-    return [Math.max(0, s.t - s.w + 1), s.t];
+    return [Math.max(0, s.t - WINDOW + 1), s.t];
   }
 
   /** Change scores are published for complete quarters only (up to as_of_quarter). */
@@ -887,32 +585,8 @@ export class AtlPermitMap extends HTMLElement {
     return core;
   }
 
-  private engineBase() {
-    return new URL(this.getAttribute("engine-base-url") ?? "../duckdb/", this.base);
-  }
-
-  private async specCube(spec: Spec, geo: Geo): Promise<Cube> {
-    if (spec.source === "main") return spec.needsCat ? this.withCats(geo) : this.core(geo);
-    if (spec.source === "view") return this.cubeFile(this.manifest.view_cubes[this.state.v][geo]);
-    const b = this.state.b!;
-    const key = `${spec.id}|${geo}`;
-    let p = this.customs.get(key);
-    if (!p) {
-      const st = this.$(".builder-status");
-      st.textContent = "Loading the query engine and permit records…";
-      const t0 = performance.now();
-      const parquet = new URL("permits_public.parquet", this.base).href;
-      p = this.core(geo).then((like) => customCube(b, this.manifest, geo, like, this.engineBase(), parquet));
-      p.then(
-        (r) => (st.textContent = `${num(r.permits)} permits matched (${((performance.now() - t0) / 1000).toFixed(1)} s).`),
-        (e) => {
-          st.textContent = `Could not run this view: ${e instanceof Error ? e.message : e}`;
-          this.customs.delete(key);
-        },
-      );
-      this.customs.set(key, p);
-    }
-    return (await p).cube;
+  private specCube(spec: Spec, geo: Geo): Promise<Cube> {
+    return spec.needsCat ? this.withCats(geo) : this.core(geo);
   }
 
   private areaFC(level: AreaLevel): Promise<FC> {
@@ -985,7 +659,7 @@ export class AtlPermitMap extends HTMLElement {
       },
     });
     this.view.setInitialTheme(this.theme);
-    this.view.setOverlays(s.ly.includes("b"), s.ly.includes("t"));
+    this.view.setOverlays(true, true);
     this.view.map.on("moveend", () => {
       const map = this.view!.map;
       const c = map.getCenter();
@@ -1048,7 +722,7 @@ export class AtlPermitMap extends HTMLElement {
     const q = this.monthQ[t1];
     const change = s.m === "change";
     const area = geo === "neighborhood" || geo === "npu";
-    const perAcre = area && s.pa && !change ? (this.perAcre.get(geo) ?? null) : null;
+    const perAcre = area && !change ? (this.perAcre.get(geo) ?? null) : null;
 
     let vals: Float64Array;
     let labels: Uint8Array | null = null;
@@ -1060,10 +734,6 @@ export class AtlPermitMap extends HTMLElement {
         vals[k] = ch.change[k * cube.Q + q];
         labels[k] = ch.label[k * cube.Q + q];
       }
-    } else if (spec.median) {
-      const mv = this.medianFor(geo, cube, t0, t1);
-      if (!mv) return; // draws again when the query returns
-      vals = mv;
     } else {
       vals = cube.sum(spec.fields, t0, t1);
       if (perAcre) for (let k = 0; k < cube.K; k++) vals[k] *= perAcre[k];
@@ -1073,7 +743,7 @@ export class AtlPermitMap extends HTMLElement {
     const cov = new Float64Array(cube.K);
     for (let k = 0; k < cube.K; k++) cov[k] = n[k] > 0 ? nv[k] / n[k] : NaN;
 
-    const scale = change ? changeScale(this.theme) : this.sequential(spec, geo, cube, vals, perAcre);
+    const scale = change ? changeScale(this.theme) : this.sequential(spec, geo, cube, perAcre);
     const bins = new Int8Array(cube.K).fill(-1);
     const low = spec.value ? new Uint8Array(cube.K) : null;
     for (let k = 0; k < cube.K; k++) {
@@ -1092,7 +762,7 @@ export class AtlPermitMap extends HTMLElement {
     v.setPalette(scale.colors, scale.newColor);
     v.setHeat(!change);
     v.show(geo, grid && s.ov ? s.ov : null);
-    v.paint(geo, bins, low, grid ? bubbleSizes(change || spec.median ? n : vals, change || spec.median ? null : scale.breaks) : null);
+    v.paint(geo, bins, low, grid ? bubbleSizes(change ? n : vals, change ? null : scale.breaks) : null);
     this.syncSelection();
     this.renderLegend();
     this.timeline?.setSeries(this.citywideSeries(spec, geo, cube));
@@ -1127,39 +797,14 @@ export class AtlPermitMap extends HTMLElement {
     return ch;
   }
 
-  private medianFor(geo: Geo, cube: Cube, t0: number, t1: number): Float64Array | null {
-    const ms = this.manifest.months;
-    const key = `${this.spec().id}|${geo}|${t0}|${t1}`;
-    const hit = this.medians.get(key);
-    if (hit instanceof Float64Array) return hit;
-    if (!hit) {
-      const p = customMedian(this.state.b!, this.manifest, geo, cube, ms[t0].m, ms[t1].m, this.engineBase(), new URL("permits_public.parquet", this.base).href);
-      this.medians.set(key, p);
-      p.then(
-        (v) => {
-          this.medians.set(key, v);
-          this.draw();
-        },
-        () => this.medians.delete(key),
-      );
-    }
-    return null;
-  }
-
   /** Color steps pooled over every window of this length in fully covered months, so a color
    * means the same amount in every period. */
-  private sequential(spec: Spec, geo: Geo, cube: Cube, vals: Float64Array, perAcre: Float64Array | null): Scale {
-    const s = this.state;
-    let br: number[] | undefined;
-    if (spec.median) {
-      br = breaksFrom(Float64Array.from([...vals].filter((v) => v > 0)));
-    } else {
-      const key = `${spec.id}|${geo}|${s.w}|${perAcre ? 1 : 0}`;
-      br = this.breaks.get(key);
-      if (!br) {
-        br = breaksFrom(cube.windowSamples(spec.fields, s.w, this.excludedMonths, perAcre));
-        this.breaks.set(key, br);
-      }
+  private sequential(spec: Spec, geo: Geo, cube: Cube, perAcre: Float64Array | null): Scale {
+    const key = `${spec.id}|${geo}|${perAcre ? 1 : 0}`;
+    let br = this.breaks.get(key);
+    if (!br) {
+      br = breaksFrom(cube.windowSamples(spec.fields, WINDOW, this.excludedMonths, perAcre));
+      this.breaks.set(key, br);
     }
     return sequentialScale(br, this.theme, spec.kind);
   }
@@ -1168,7 +813,7 @@ export class AtlPermitMap extends HTMLElement {
     const key = `${spec.id}|${geo}`;
     let c = this.citywide.get(key);
     if (!c) {
-      c = cube.total(spec.median ? spec.nv : spec.changeFields);
+      c = cube.total(spec.changeFields);
       this.citywide.set(key, c);
     }
     return c;
@@ -1216,7 +861,7 @@ export class AtlPermitMap extends HTMLElement {
       !this.introDone &&
       this.getAttribute("intro") !== "off" &&
       !this.reducedMotion.matches &&
-      s.v === "" && s.m === "count" && !s.c.length && !s.sel
+      s.m === "count" && !s.c.length && !s.sel
     );
   }
   private introDone = false;
@@ -1230,7 +875,7 @@ export class AtlPermitMap extends HTMLElement {
     const series = cube.total(["n"]);
     const first = Math.max(0, series.findIndex((v) => v > 0));
     const end = this.latestMonth();
-    let t = Math.min(end, first + this.state.w - 1);
+    let t = Math.min(end, first + WINDOW - 1);
     const stop = () => this.stopIntro(true);
     for (const ev of ["pointerdown", "wheel", "keydown"]) this.addEventListener(ev, stop, { once: true, passive: true });
     const stepMs = Math.max(25, Math.min(110, 8000 / Math.max(1, end - t)));
@@ -1269,12 +914,11 @@ export class AtlPermitMap extends HTMLElement {
     el.classList.toggle("grid", grid);
     const note = grid && usesGradient(this.state.m) ? `<p class="muted legend-note">Zoomed out: shading shows where activity concentrates. Zoom in for circles sized by the value.</p>` : "";
     const s = this.state;
-    const scope = s.v === "custom" ? "Custom view" : s.v ? this.currentView()?.label : "All permits";
-    const perAcre = (f.geo === "neighborhood" || f.geo === "npu") && s.pa && s.m !== "change";
+    const scope = s.c.length ? "Selected permit types" : "All permits";
+    const perAcre = (f.geo === "neighborhood" || f.geo === "npu") && s.m !== "change";
     const unit = perAcre ? "per 100 acres" : UNIT[f.geo];
-    const computed = s.m === "change" && !f.spec.official ? " · computed in your browser" : "";
     el.innerHTML = `<p class="legend-title">${esc(f.spec.name)}</p>
-      <p class="muted legend-scope">${esc(scope ?? "")} · ${esc(this.periodLabel())} · ${unit}${computed}</p>
+      <p class="muted legend-scope">${esc(scope)} · ${esc(this.periodLabel())} · ${unit}</p>
       ${sc.legend.length ? "" : `<p class="muted">No values to show.</p>`}
       <ul>${items.map((i) => `<li><span class="sw${i.hatch ? " hatch" : ""}" style="${i.color ? `background:${i.color}` : ""}"></span>${esc(i.label)}</li>`).join("")}</ul>
       ${note}
@@ -1283,13 +927,10 @@ export class AtlPermitMap extends HTMLElement {
   }
 
   private overlayLegend(): string {
-    if (!this.state.ly.length) return "";
-    const items: string[] = [];
-    if (this.state.ly.includes("b"))
-      items.push(`<li><i class="sw-line beltline"></i>BeltLine (open)</li><li><i class="sw-line beltline planned"></i>BeltLine (planned)</li>`);
-    if (this.state.ly.includes("t"))
-      items.push(`<li><i class="sw-line rail"></i>MARTA rail <i class="sw-dot"></i>station</li><li><i class="sw-line rail dashed"></i>Streetcar</li>`);
-    return `<ul class="legend-overlays">${items.join("")}</ul>`;
+    return (
+      `<ul class="legend-overlays"><li><i class="sw-line beltline"></i>BeltLine (open)</li><li><i class="sw-line beltline planned"></i>BeltLine (planned)</li>` +
+      `<li><i class="sw-line rail"></i>MARTA rail <i class="sw-dot"></i>station</li><li><i class="sw-line rail dashed"></i>Streetcar</li></ul>`
+    );
   }
 
   private showStatus(kind: "loading" | "empty" | "error", msg = "", retry?: () => void) {
@@ -1382,9 +1023,9 @@ export class AtlPermitMap extends HTMLElement {
       parts.push(list("Furthest below their average", below.map((r) => item(r.k, ratio(chg[r.k])))));
     } else {
       const w = t1 - t0 + 1;
-      const fields = spec.median ? spec.n : spec.fields;
-      const kind: Kind = spec.median ? "int" : spec.kind;
-      const label = spec.median ? "Permits with a value" : spec.name;
+      const fields = spec.fields;
+      const kind: Kind = spec.kind;
+      const label = spec.name;
       const cur = cube.sum(fields, t0, t1);
       const hasPrev = t0 - w >= 0;
       const prev = hasPrev ? cube.sum(fields, t0 - w, t1 - w) : null;
@@ -1410,10 +1051,8 @@ export class AtlPermitMap extends HTMLElement {
           parts.push(list(`Biggest decrease vs. previous ${wName}`, movers(cur, prev, 5, -1).map(fmtMove)));
         }
       }
-      if (!spec.median) {
-        const above = topN(chg, 3, (k) => chg[k] > 1);
-        parts.push(list(`${label} vs. their long-run average (12 months to ${monthName(this.manifest.months[this.lastMonthOf(q)].m)})`, above.map((r) => item(r.k, ratio(r.value)))));
-      }
+      const above = topN(chg, 3, (k) => chg[k] > 1);
+      parts.push(list(`Furthest above their long-run average (12 months to ${monthName(this.manifest.months[this.lastMonthOf(q)].m)})`, above.map((r) => item(r.k, ratio(r.value)))));
     }
     el.innerHTML = parts.join("") || `<p class="muted">Nothing to rank in this period.</p>`;
   }
@@ -1622,8 +1261,6 @@ export class AtlPermitMap extends HTMLElement {
     if (s.m === "change") {
       const lab = ch.label[k * cube.Q + cq];
       big = lab === LABEL.new_activity ? "New activity" : lab === LABEL.ratio ? ratio(ch.change[k * cube.Q + cq]) : "–";
-    } else if (spec.median) {
-      big = money(this.medianFor(geo, cube, t0, t1)?.[k]);
     } else big = this.fmt(cube.sum(spec.fields, t0, t1)[k]);
     const sum = (fl: string) => core.sum([fl], t0, t1)[k];
     const n = sum("n");
@@ -1641,7 +1278,6 @@ export class AtlPermitMap extends HTMLElement {
       <div><dt>Permits</dt><dd>${num(n)}</dd></div>
       <div><dt>Permit value</dt><dd>${nv ? `${money(v)}<small> (listed on ${pct(nv / n)})</small>` : `–<small> (no values listed)</small>`}</dd></div>
       <div><dt>Teardown → rebuild</dt><dd>${num(sum("td"))}</dd></div>
-      <div><dt>Housing units added</dt><dd>${num(sum("u"))}</dd></div>
       <div><dt>Change vs. long-run avg</dt><dd>${offL === LABEL.new_activity ? "New activity" : ratio(off)}<small> (12 mo to ${esc(monthName(this.manifest.months[this.lastMonthOf(cq)].m))})</small></dd></div>
       ${acres}
     </dl>`;
@@ -1671,9 +1307,9 @@ export class AtlPermitMap extends HTMLElement {
       /* no projects file: nothing listed */
     }
     // sparkline: quarterly series of what the map shows, with its long-run average
-    const sk = s.m === "change" ? (spec.source === "main" ? (s.cv === "value" ? "money" : "float") : spec.kind) : spec.kind;
-    const series = spec.median ? null : cube.quarterly(s.m === "change" ? spec.changeFields : spec.fields, this.monthQ).subarray(k * cube.Q, (k + 1) * cube.Q);
-    const label = s.m === "change" ? (spec.source === "main" ? (s.cv === "value" ? "Permit value" : "Weighted activity") : this.layerMetricName()) : spec.name;
+    const sk = spec.kind;
+    const series = cube.quarterly(s.m === "change" ? spec.changeFields : spec.fields, this.monthQ).subarray(k * cube.Q, (k + 1) * cube.Q);
+    const label = s.m === "change" ? "Weighted activity" : spec.name;
     const html = `${close}
       <h2>${esc(title)}</h2>
       <p class="muted">${esc(sub)}</p>
@@ -1721,9 +1357,9 @@ export class AtlPermitMap extends HTMLElement {
     if (!list.length) return `<h3>Top projects, ${year}</h3><p class="muted">No permits with a listed value this year.</p>`;
     return `<h3>Top projects by value, ${year}</h3><ol class="projects">${list
       .map(
-        ([date, cat, value, desc, loc]) =>
+        ([date, cat, value, , loc]) =>
           `<li><div class="p-head"><strong>${money(value)}</strong><span class="tag" style="--sw:${CATEGORY_COLORS[this.theme][cat]}">${esc(CATEGORY_SHORT[cat] ?? cat)}</span><span class="muted">${esc(date)}</span></div>
-          ${desc ? `<p>${esc(desc)}</p>` : ""}${loc ? `<p class="muted">${esc(loc)}</p>` : ""}</li>`,
+          ${loc ? `<p class="muted">${esc(loc)}</p>` : ""}</li>`,
       )
       .join("")}</ol>`;
   }
@@ -1754,3 +1390,12 @@ function bubbleSizes(vals: Float64Array, breaks: number[] | null): Float32Array 
 
 /** Metrics drawn as a gradient when zoomed out (everything but change scores). */
 const usesGradient = (m: string) => m !== "change";
+
+/** Metric from a link or attribute; retired metrics open as permit counts. */
+function metricFrom(m: string | null): Metric | null {
+  if (!m) return null;
+  if (m === "value_change") return "change";
+  if (m === "value_sum") return "value";
+  if (METRICS.some((x) => x.id === m)) return m as Metric;
+  return ["weighted", "teardown", "units"].includes(m) ? "count" : null;
+}
