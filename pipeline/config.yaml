@@ -1,0 +1,106 @@
+# Pipeline configuration. ${VAR} values come from .env (gitignored).
+CUTOVER_DATE: 2026-12-22
+ACCELA_DEADLINE: 2026-12-19
+
+contact_email: ${CONTACT_EMAIL}
+backup_dir: ${BACKUP_DIR}
+
+paths:
+  raw_accela: data/raw/accela
+  raw_opendata: data/raw/opendata
+  logs: logs
+
+accela:
+  base_url: https://aca-prod.accela.com/ATLANTA_GA
+  module: Building
+  earliest_date: 1999-12-01      # earliest record seen in recon: 1999-12-21
+  window_days: 7                 # weekly windows on a fixed Sunday-Saturday grid
+  min_delay_s: 2.0               # 1 request every 2-3 s, with jitter
+  max_delay_s: 3.0
+  headless: false                # headed Chromium (decided 2026-12-15): no UA rewriting
+  page_timeout_s: 90
+  export_timeout_s: 180
+  ajax_timeout_s: 30             # wait for Related Records / Processing Status / Fees to load
+  max_inspection_pages: 60
+  attempts_per_item: 3
+  failures_before_pause: 5
+  pause_minutes: 15
+  max_pauses: 3
+  progress_every: 1000
+  min_detail_bytes: 50000        # smaller detail pages are flagged as truncated
+  assumed_detail_rate_per_hour: 330   # until a real rate is measured
+
+  # Optional tier-3 fetch order: records in earlier bands first (newest first within a band),
+  # then everything else newest first. Empty = spec order (newest first).
+  # PROPOSED (0a valuation check, not yet approved): put first the years where valuation exists
+  # only on detail pages (open data has none for 2015-01 .. 2022-09-19, nor after 2026-11-19),
+  # high-dollar types first:
+  #   tier3_priority:
+  #     - {start: 2026-11-20}
+  #     - {start: 2015-01-01, end: 2022-09-19, type: '(?i)\bnew\b|commercial|multi'}
+  #     - {start: 2015-01-01, end: 2022-09-19}
+  tier3_priority: []
+
+  # Detail-page tier: 3 high-signal, 4 other non-trade, 6 trade (5 and 7 are supplemental tabs).
+  tiers:
+    # Modern record types (2009+). Checked in this order: trade, high-signal, else tier 4.
+    trade_type: '(?i)electrical|plumbing|hvac|mechanical|gas pressure|low voltage|solar|fire alarm|fire sprinkler|fire underground|water heater|temporary power'
+    high_signal_type: '(?i)\b(demolition|new|addition|alteration|conversion)\b'
+    # Legacy converted records (pre-2010) are all typed "Historical"; use the number prefix
+    # and, for building permits, the description.
+    legacy_type: '(?i)historical'
+    legacy_building_prefix: '^BB-'
+    legacy_trade_prefix: '^(BE|BP|BH|BM)'
+    legacy_high_signal_desc: '(?i)demol|wreck|erect|construct|\bnew\b|addition|\badd\b|alter|renovat|remodel|convert|conversion'
+
+opendata:
+  delay_s: 1.0
+  page_size: 2000
+  layers:
+    - name: building_permits_live
+      url: https://services5.arcgis.com/5RxyIIJ9boPdptdo/arcgis/rest/services/building_permit_featureLayer/FeatureServer/0
+    - name: building_permits_2009_2014
+      url: https://services5.arcgis.com/5RxyIIJ9boPdptdo/arcgis/rest/services/Building_Permits_2009_2014/FeatureServer/2
+
+# ---------------------------------------------------------------- Phase 1: merge
+merge:
+  value_floor: 100                 # $0, $1 and anything below this are placeholders -> missing
+  suspect_value_max: 500000000     # above this: suspect_value
+  suspect_value_median_multiple: 50  # > this x the category-year median: suspect_value
+  suspect_values_in_metrics: false # suspect values stay in permits but out of value metrics until reviewed
+  dollars_year: 2026               # CPI-U base year for *_2026usd columns
+  # A record is a revision/amendment if its description matches this, or its related-records
+  # parent is a building permit of the same category.
+  revision_desc: '(?i)\b(revision|revised|amend(ed|ment)?|supplement(al)?)\b(?!.{0,15}\bplans? only\b)'
+  # Master/phased permits: children count instead of the parent when the children's values
+  # sum to within this ratio range of the parent's value.
+  master_children_ratio: [0.8, 1.25]
+geocode:
+  census: true                     # send uncached addresses to the Census batch geocoder
+  census_batch_size: 2500
+
+# ---------------------------------------------------------------- Phase 2: scoring
+score:
+  h3_resolutions: [8, 7]
+  COVID_PERIOD: [2020Q2, 2021Q4]
+  BASELINE: all                    # all | YYYY-YYYY
+  baseline_skip_partial: true      # leave quarters the archive does not fully cover out of baselines
+  trailing_quarters: 4
+  weights:
+    DEMOLITION: 5
+    NEW_CONSTRUCTION: 5
+    ADDITION: 2
+    MAJOR_RENOVATION: 2
+    OTHER: 0.5
+    TRADE: 0.2
+  value_factor_scale: 10000        # factor = 1 + log10(1 + value_2026usd / scale)
+  value_factor_cap_pct: 99         # capped at this percentile
+  missing_value_factor: category_median  # factor for permits with no usable value: category_median | 1
+  unit_bonus_per_unit: 1           # new residential construction
+  unit_bonus_cap: 20
+  min_baseline_per_year: 3         # weighted points per year; below -> "new activity"
+  low_value_coverage: 0.5
+  teardown_rebuild_months: 36
+  transition_quarters: 2           # +/- quarters around CUTOVER_DATE
+  citywide_deviation_flag: 0.30
+  top_n: 20

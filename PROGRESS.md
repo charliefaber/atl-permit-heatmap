@@ -1,0 +1,170 @@
+# Progress
+
+New sessions: read SPEC.md, then this file.
+
+## Done
+- **0a Recon** (2026-12-15). Live host `aca-prod.accela.com/ATLANTA_GA` (`aca3` 301-redirects there),
+  behind Cloudflare bot management. No robots.txt, no terms link on the portal. A no-login Building
+  search by date exists, with a "Download results" CSV export. Records start 1999-12-21.
+  Open data: ArcGIS `building_permit_featureLayer` (city org `5RxyIIJ9boPdptdo`).
+- **0b Tier 1** (2026-12-15): open-data snapshot in `data/raw/opendata/2026-12-15/`:
+  live layer 39,135 rows (opened 2022-09-20 → 2026-11-19) and the 2009–2014 historical layer
+  21,545 rows. Row counts were verified against each layer's own count.
+- **0b archiver** `pipeline/archive_accela.py` built (20+ unit tests in `tests/`). Trial runs
+  2026-12-15: tier 2, 3 windows (707 rows, about 8 s per window); tier 3, 44 detail pages saved
+  (about 9-10 s per page, ~80 KB gzipped each) plus 33 `26TMP-` records not found. No blocks.
+- **0c** `docs/ARCHIVE_CHECK.md` written from those 44 pages.
+- **Spec v2 rework** (2026-12-15, late): extra 0a items done and written up in `docs/RECON.md`
+  (value-type fields, valuation location check with coverage by year and category, request
+  cost of a fully expanded page). Archiver updated to the v2 tiers (5 and 7 supplemental,
+  6 trade) and full-page capture. The 44 tier-3 pages were recaptured fully expanded with
+  their AJAX sections; tier 5 trial saved 2 extra inspection pages for 1 record.
+  `docs/ARCHIVE_CHECK.md` regenerated. **Waiting for review.**
+- **Phase 1** (2026-12-16, on the archive as it stood: tier-2 windows back to ~2017, 44 detail
+  pages, open-data snapshot 2026-12-15). `pipeline/sources/accela.py` + `opendata.py` (archive
+  only, no requests), `crosswalk.yaml` + `classify.py`, `parse.py`, `geocode.py`, `merge.py`.
+  Outputs `data/permits.parquet` / `.duckdb` (560K records, 342K counted), `logs/field_inventory.md`,
+  `logs/merge_report.md`, `logs/value_review.md`. Reference files (city limits, council
+  districts, neighborhoods, NPU, ZIP from the city's DPCD map service; BLS CPI-U) in
+  `pipeline/reference/` via `pipeline/fetch_reference.py`. 22 redacted fixtures in
+  `tests/fixtures/accela/`. Census geocoding: 57K addresses sent, ~91% of looked-up permits matched, cached.
+- **Phase 2** (2026-12-16). `pipeline/score.py` -> `data/scores/` (hex r8/r7, neighborhood, NPU,
+  citywide by quarter; `quarters.json` flags), `docs/VALIDATION.md`, `docs/METHODOLOGY.md`.
+  354 tests pass. Rerun everything with `parse`, `merge`, `score` as the archive grows.
+
+## Next
+0. Rerun `parse` -> `merge` -> `score` whenever the archive has grown (each is offline except
+   Census lookups of new addresses). The build stops on any record type missing from
+   `crosswalk.yaml`: add it and rerun (tier 2 keeps reaching older types).
+1. Review `docs/ARCHIVE_CHECK.md` and decide on the tier-3 order proposed in `docs/RECON.md`,
+   then start the long run: tier 2 full history (about 3-4 h), then tier 3 (about 370 pages/h,
+   so roughly 34K pages by 2026-12-19).
+2. Set `BACKUP_DIR` in `.env` and run `.venv\Scripts\python.exe -m pipeline.backup` daily.
+3. 0d on 2026-12-21: second open-data snapshot, plus a tier-2 pass over the last 30 days. Windows
+   already marked done are not re-fetched, so that pass needs a re-search option (not built yet).
+
+## Open questions
+- **Open data has a hole: no records opened 2024-10 to 2025-08** in the live layer (it jumps from
+  2024Q3 to 2025-09). Values for that year can only come from detail pages, so add
+  `{start: 2024-10-01, end: 2025-09-30}` to the tier-3 priority proposal.
+- **Event dates are mostly not issue dates yet.** 91% of counted permits use the search-export
+  date because their detail page (workflow "Issued" mark) is not archived; open data gives the
+  issue date only while a record's status is still "Issued". Flag `event_date_not_issue_date`;
+  share reported in `logs/merge_report.md` and `docs/VALIDATION.md`.
+- **Is "Closed" always issued?** Mapped as issued (it is the normal end state of a permit).
+  Detail pages will show which closed records never had an "Issued" mark.
+- **Legacy BL\* records** (KIVA plan-review applications, e.g. BLR1-) are treated as not
+  permits because each issued BB- permit lists its BL\* application as parent. Confirm when
+  legacy pages are archived.
+- **Airport.** Most Hartsfield-Jackson permits geocode outside the official city-limits polygon,
+  so the spec's boundary rule drops them from the map (they stay in `permits`). Keep that?
+- **Value metrics are thin**: 9% of scored permits have a usable value today (open data only).
+- **Tier-3 order (proposal in `docs/RECON.md`).** Valuation exists only on detail pages for
+  2015-01 → 2022-09. Fetch those years first (high-dollar types first), or keep the spec's newest
+  first? Switch: `tier3_priority` in `pipeline/config.yaml` (off).
+- **Legacy years have almost no valuation** in any source (0 of 12 high-signal 2001-2008 pages).
+  Value metrics before 2009 will be very low coverage.
+- **What the search "Date" column means.** BB-202610719 is dated 2026-12-10 in the export, but its
+  workflow says it was issued 2021-11-23. So the date that tier-2 windows use is not always the
+  opened date (maybe last activity or a re-filing). If it is last-activity, records can move
+  between windows during a multi-day run. That risk is low while Accela is paused (Dec 10-21).
+- **`26TMP-` records** (unsubmitted temporary applications) appear in search results but can't
+  be opened through public search. 33 of the first 77 tier-3 records were these. Proposal: keep
+  them in the tier-2 CSVs but skip them for detail pages.
+- **0c sample is narrow:** all 44 pages are Dec 2026 records, mostly not issued yet, with no
+  legacy pages. A second check after the long run starts would cover issued and pre-2010 records.
+- **Valuation:** spec v2 says use the calculated value when present, else declared. Note that
+  the calculated value is rare (2/5 high-signal in 2010, 0/49 sampled since 2020), and open data's
+  `JOB_VALUE` is the declared value, so in practice `valuation` will almost always be declared.
+- **Issue date:** there is no labeled field. Modern pages have "Marked as Issued on <date>" in the
+  workflow; legacy pages don't. The open data `StatusDate` covers only 2022 onward.
+- **Tier 4 scope:** it is mostly arborist, license, complaint and records-request types. Cut it
+  to construction-related types?
+- The open-data layer stopped updating on 2026-11-19 (it was reportedly nightly before).
+
+## Decisions
+- **2026-12-15. Spec v2 tiers.** Detail tiers are 3 (high-signal), 4 (other non-trade), 6 (trade);
+  supplemental tiers are 5 (for tier-3 records) and 7 (for tiers 4 and 6). Existing checkpoint rows
+  were migrated from tier 5 to tier 6 for trade.
+- **2026-12-15. What "supplemental tabs" means here.** Related Records, Processing Status and
+  Fees are loaded by AJAX calls the detail page makes itself, so they come with the detail page
+  at no extra request; the archiver waits for them, and saves their raw responses as
+  `related/`, `workflow/` and `fees/{id}.{method}.json.gz` (JSON, not HTML, because that is what
+  the server sends). The only content that needs separate requests is inspection lists beyond
+  the first page, so tiers 5/7 fetch those (`inspections/{id}.{grid}.p{n}.html.gz`, the raw
+  postback responses). Per-inspection detail pop-ups are not fetched.
+- **2026-12-15. Full-page capture.** The four collapsible sections (More Details, Additional
+  Information, Application Information, Parcel Information) are hidden HTML; the archiver opens
+  them all, then checks each is visible and shows field labels. A page also counts as
+  `incomplete` if an AJAX section the page declares never loads. `--resume` retries incomplete pages.
+- **2026-12-15. 44 pages verified offline.** The first v2 recapture flagged all 44 pages
+  "More Details did not expand" because the check ran before the nested sections were open. The
+  saved HTML showed every section expanded, so they were marked done (note in checkpoint); the
+  check was fixed and re-tested live on three records.
+- **2026-12-15. Tier 2 stores the portal's CSV export, not results-page HTML.** Spec 0b allows
+  this. The export has every row of the search, while the HTML grid shows 10 per page. Files:
+  `data/raw/accela/search/{start}_{end}.csv.gz`.
+- **2026-12-15. Fresh ASP.NET session per search window** (cookies cleared in the one browser
+  context). Recon showed exports otherwise include rows from earlier searches. Every export is
+  checked: any row dated outside its window fails the window.
+- **2026-12-15. Dates are set directly and checked before submitting.** The date widget can
+  reset a typed start date to a default (seen: 12/15/2021).
+- **2026-12-15. Headed Chromium, real browser UA plus a project tag and contact email.** Headless
+  Chromium's UA ("HeadlessChrome") got a Cloudflare block page during recon. Rewriting it to look
+  like a normal browser would be evasion, so the archiver runs a visible window instead.
+- **2026-12-15. Windows sit on a fixed Sunday–Saturday grid** so reruns on later days reuse the
+  same keys. Failed windows are split in half (down to one day), which also covers a result cap
+  if one ever appears (none seen; one export returned 22,283 rows).
+- **2026-12-15. Detail pages are opened through the search form by record number** (about 3
+  requests per record). Direct `CapDetail` / `GlobalSearchResults` links need internal IDs, or
+  were what got blocked during recon.
+- **2026-12-15. Detail tiers (tier numbers updated for spec v2):** modern types are matched by regex on the record type; legacy
+  (pre-2010) records are all typed "Historical", so they use the number prefix (BB- building;
+  BE/BP/BH/BM trade → tier 6) plus keywords in the description for BB- records. Rules are in
+  `pipeline/config.yaml`.
+- **2026-12-15. `--max-records`** counts saved rows in tier 2 (stopping after the window that
+  crosses the limit) and saved pages in tiers 3–5. **`--resume`** also retries failed items;
+  pending items always resume.
+- **2026-12-15. `make backup` is implemented in Python** (`pipeline/backup.py`). This machine has
+  no rsync or make; run the commands in the Makefile directly.
+- **2026-12-15. Open-data snapshot also stores `Building_Permits_2009_2014`** (BB- permits only,
+  static since 2024) because it costs about 11 requests.
+- **2026-12-15. `docs/ARCHIVE_CHECK.md` is public**, so its example records leave out names and
+  show block-level addresses.
+- **2026-12-15. Run the pipeline with `.venv\Scripts\python.exe`, not `python -m uv`.** In a new
+  PowerShell window `python` resolves to Anaconda (no uv installed), so the first long-run launch
+  failed with "No module named uv" before doing anything.
+- **2026-12-16. Phase 1 deviations and choices.**
+  - `permit_attributes` has an extra `item` column (row number within a section) so repeated
+    rows (fees, KIVA quantity tables, related records) stay lossless.
+  - Processing Status and Inspections are stored only in their structured tables
+    (`workflow`, `inspections`, comments included), not as attribute rows: their free text
+    would flood the field inventory.
+  - `kind` dimension added: building / trade / site / sign are scored; `non_permit`
+    (licenses, complaints, tree permits, records requests, QCR plan reviews, BLD-ONLINE
+    pre-applications, 25TMP-/26TMP- temporary numbers) is kept but never scored.
+  - Unmapped *statuses* do not fail the build (there are hundreds across non-permit types);
+    they count as not issued unless an issue date exists, and are listed in the merge report.
+    Unmapped *types* fail the build, per spec.
+  - Event date = issue date when archived (workflow, or open-data status date while "Issued"),
+    else the search-export date, else open-data opened date; flagged.
+  - Suspect values stay in `permits` but are left out of value metrics until reviewed
+    (`merge.suspect_values_in_metrics: false`).
+  - A revision whose parent value is unknown adds $0 (flag `revision_parent_value_unknown`).
+  - Fee rows: the fee grid is paged and only page 1 is archived, so `fees_total` uses the page's
+    "Total paid fees" line; `fee_rows_complete` says whether the rows add up.
+  - Geocoding: only counted permits are sent to the Census geocoder; the cache key is the
+    normalized address. Point-in-polygon with DuckDB spatial.
+  - Test fixtures: the archive had only Dec-2026 pages, so 17 of the 22 fixtures come from the
+    Phase 0a recon sample pages (real pages, same site). All are redacted by
+    `tests/fixtures/redact.py`, which verifies that no collected name survives and that
+    all non-people fields parse identically to the original.
+- **2026-12-16. Phase 2 deviations and choices.**
+  - Change = trailing-4-quarter *mean* / baseline quarterly mean (so 1.0 = usual).
+  - Baselines skip quarters with partial tier-2 coverage (`score.baseline_skip_partial`):
+    un-archived weeks read as zero activity. They stay in every table, flagged.
+  - Permits without a usable value get their category's median value factor in the weighted
+    index (`score.missing_value_factor`). Without it, the open-data value gap (2024-10..2025-08)
+    showed up as a fake 45% citywide drop. Value metrics never impute.
+  - Transition-quarter normalization writes `change_adj` (= change / citywide change).
+  - "As of" quarter = the last complete quarter (2026Q3 today).
