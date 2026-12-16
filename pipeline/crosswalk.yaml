@@ -1,0 +1,297 @@
+# Classification rules: the single place they live (SPEC Phase 1, item 4).
+# Change a rule and re-run `python -m pipeline.parse` to reclassify all history offline.
+# Every rule is exercised by tests/test_crosswalk.py.
+#
+# types: exact raw record type -> [kind, category, work_class, occupancy_class, use_type]
+#   kind      building | trade | site | sign | non_permit | legacy
+#             non_permit = licenses, complaints, tree permits, records requests, plan
+#             reviews, pre-applications and other records that are not construction
+#             permits. They are parsed and kept, but never scored.
+#             legacy = pre-2010 KIVA conversions typed only "Historical": classified by
+#             record-number prefix (legacy_prefixes) and then description.
+#   category  NEW_CONSTRUCTION | DEMOLITION | MAJOR_RENOVATION | ADDITION | TRADE | OTHER |
+#             DESC (from description_rules)
+#   use_type  a value, or DESC (from use_type_rules, falling back to "unknown")
+# A raw type missing from this list fails the build (parse.py prints the list).
+
+version: 1
+
+types:
+  # ---- building: residential (1-2 family)
+  Residential New:                        [building, NEW_CONSTRUCTION, new, residential, DESC]
+  Residential Addition:                   [building, ADDITION, addition, residential, DESC]
+  Residential Alteration:                 [building, MAJOR_RENOVATION, alteration/renovation, residential, DESC]
+  Residential Conversion:                 [building, MAJOR_RENOVATION, alteration/renovation, residential, DESC]
+  Residential Demolition:                 [building, DEMOLITION, demolition, residential, DESC]
+  Residential Miscellaneous:              [building, OTHER, other, residential, DESC]
+  Residential Misc. Structural:           [building, OTHER, other, residential, DESC]
+  Residential Misc. Non-Structural:       [building, OTHER, other, residential, DESC]
+  Residential Express:                    [building, OTHER, repair, residential, DESC]
+  Residential Repair:                     [building, OTHER, repair, residential, DESC]
+  Residential Pool:                       [building, OTHER, other, residential, DESC]
+  Single Family/Duplex New:               [building, NEW_CONSTRUCTION, new, residential, DESC]
+  Single Family/Duplex Addition:          [building, ADDITION, addition, residential, DESC]
+  Single Family/Duplex Alteration:        [building, MAJOR_RENOVATION, alteration/renovation, residential, DESC]
+  Single Family/Duplex Conversion:        [building, MAJOR_RENOVATION, alteration/renovation, residential, DESC]
+  Single Family/Duplex Demolition:        [building, DEMOLITION, demolition, residential, DESC]
+  Single Family/Duplex Miscellaneous Structural:     [building, OTHER, other, residential, DESC]
+  Single Family/Duplex Miscellaneous Non-Structural: [building, OTHER, other, residential, DESC]
+  Single Family/Duplex Repair:            [building, OTHER, repair, residential, DESC]
+  Single Family/Duplex Pool:              [building, OTHER, other, residential, DESC]
+  # ---- building: multifamily
+  Multi Family New:                       [building, NEW_CONSTRUCTION, new, residential, DESC]
+  Multi Family Addition:                  [building, ADDITION, addition, residential, DESC]
+  Multi Family Alteration:                [building, MAJOR_RENOVATION, alteration/renovation, residential, DESC]
+  Multi Family Conversion:                [building, MAJOR_RENOVATION, alteration/renovation, residential, DESC]
+  Multi Family Demolition:                [building, DEMOLITION, demolition, residential, DESC]
+  Multi Family Miscellaneous:             [building, OTHER, other, residential, DESC]
+  Multi Family Express:                   [building, OTHER, repair, residential, DESC]
+  Multi Family Repair:                    [building, OTHER, repair, residential, DESC]
+  # ---- building: commercial
+  Commercial New:                         [building, NEW_CONSTRUCTION, new, commercial, DESC]
+  Commercial Addition:                    [building, ADDITION, addition, commercial, DESC]
+  Commercial Alteration:                  [building, MAJOR_RENOVATION, alteration/renovation, commercial, DESC]
+  Commercial Conversion:                  [building, MAJOR_RENOVATION, alteration/renovation, commercial, DESC]
+  Commercial Demolition:                  [building, DEMOLITION, demolition, commercial, DESC]
+  Commercial Miscellaneous:               [building, OTHER, other, commercial, DESC]
+  Commercial Misc. Structural:            [building, OTHER, other, commercial, DESC]
+  Commercial Misc. Non-Structural:        [building, OTHER, other, commercial, DESC]
+  Commercial Miscellaneous Structural:    [building, OTHER, other, commercial, DESC]
+  Commercial Miscellaneous Non-Structural: [building, OTHER, other, commercial, DESC]
+  Commercial Express:                     [building, OTHER, repair, commercial, DESC]
+  Commercial Repair:                      [building, OTHER, repair, commercial, DESC]
+  Commercial Pool:                        [building, OTHER, other, commercial, DESC]
+  Airport General:                        [building, DESC, DESC, institutional, airport]
+  Airport Permit:                         [building, DESC, DESC, institutional, airport]
+  # ---- site / land
+  Commercial Land Development:            [site, OTHER, site/land, commercial, DESC]
+  Multi Family Land Development:          [site, OTHER, site/land, residential, DESC]
+  Residential Land Subdivision:           [site, OTHER, site/land, residential, DESC]
+  Subdivision:                            [site, OTHER, site/land, unknown, DESC]
+  Site Development Riparian Buffer:       [site, OTHER, site/land, unknown, DESC]
+  Site Development Intergovernmental:     [site, OTHER, site/land, institutional, DESC]
+  # ---- trade
+  Residential - Electrical:               [trade, TRADE, trade, residential, DESC]
+  Residential - HVAC:                     [trade, TRADE, trade, residential, DESC]
+  Residential - Plumbing:                 [trade, TRADE, trade, residential, DESC]
+  Residential - Low Voltage:              [trade, TRADE, trade, residential, DESC]
+  Residential - Fire Sprinkler:           [trade, TRADE, trade, residential, DESC]
+  Residential - Solar PV:                 [trade, TRADE, trade, residential, DESC]
+  Residential - Gas Pressure Test Only:   [trade, TRADE, trade, residential, DESC]
+  Residential Electrical Vehicle:         [trade, TRADE, trade, residential, DESC]
+  Commercial - Electrical:                [trade, TRADE, trade, commercial, DESC]
+  Commercial - HVAC:                      [trade, TRADE, trade, commercial, DESC]
+  Commercial - Plumbing:                  [trade, TRADE, trade, commercial, DESC]
+  Commercial - Low Voltage:               [trade, TRADE, trade, commercial, DESC]
+  Commercial - Fire Sprinkler:            [trade, TRADE, trade, commercial, DESC]
+  Commercial - Fire Underground:          [trade, TRADE, trade, commercial, DESC]
+  Commercial - Fire Alarm:                [trade, TRADE, trade, commercial, DESC]
+  Commercial - Gas Pressure Test Only:    [trade, TRADE, trade, commercial, DESC]
+  Commercial - Solar PV:                  [trade, TRADE, trade, commercial, DESC]
+  Commercial Electrical Vehicle:          [trade, TRADE, trade, commercial, DESC]
+  Electrical Single Family/Duplex:        [trade, TRADE, trade, residential, DESC]
+  Plumbing Single Family/Duplex:          [trade, TRADE, trade, residential, DESC]
+  HVAC Single Family/Duplex:              [trade, TRADE, trade, residential, DESC]
+  Electrical Low Voltage Single Family/Duplex: [trade, TRADE, trade, residential, DESC]
+  Electrical Commercial:                  [trade, TRADE, trade, commercial, DESC]
+  Plumbing Commercial:                    [trade, TRADE, trade, commercial, DESC]
+  HVAC Commercial:                        [trade, TRADE, trade, commercial, DESC]
+  Electrical Low Voltage Commercial:      [trade, TRADE, trade, commercial, DESC]
+  Fire Sprinkler Commercial:              [trade, TRADE, trade, commercial, DESC]
+  Fire Sprinkler Single Family/Duplex:    [trade, TRADE, trade, residential, DESC]
+  Gas Pressure Test Single Family/Duplex: [trade, TRADE, trade, residential, DESC]
+  Gas Pressure Test Commercial:           [trade, TRADE, trade, commercial, DESC]
+  Solar PV Single Family/Duplex:          [trade, TRADE, trade, residential, DESC]
+  Solar PV Commercial:                    [trade, TRADE, trade, commercial, DESC]
+  Temporary Power:                        [trade, TRADE, trade, unknown, DESC]
+  Water Heater:                           [trade, TRADE, trade, unknown, DESC]
+  # ---- signs
+  Sign Business:                          [sign, OTHER, sign, commercial, sign]
+  Wall Signs:                             [sign, OTHER, sign, commercial, sign]
+  Sign LED:                               [sign, OTHER, sign, commercial, sign]
+  Sign Free Standing:                     [sign, OTHER, sign, commercial, sign]
+  Sign Billboard:                         [sign, OTHER, sign, commercial, sign]
+  Sign Billboards:                        [sign, OTHER, sign, commercial, sign]
+  Sign Shopping Center:                   [sign, OTHER, sign, commercial, sign]
+  Sign Temporary:                         [sign, OTHER, sign, commercial, sign]
+  Sign Portable:                          [sign, OTHER, sign, commercial, sign]
+  Gulch Wall Signs:                       [sign, OTHER, sign, commercial, sign]
+  Gulch Sign Billboards:                  [sign, OTHER, sign, commercial, sign]
+  Gulch Sign Free Standing:               [sign, OTHER, sign, commercial, sign]
+  Building/Sign/Billboard/NA:             [sign, OTHER, sign, commercial, sign]
+  # ---- not construction permits (kept, never scored)
+  Online Application:                     [non_permit, OTHER, other, unknown, unknown]
+  Arborist Dead Dying Hazardous Tree:     [non_permit, OTHER, other, unknown, unknown]
+  Arborist Complaint:                     [non_permit, OTHER, other, unknown, unknown]
+  Arborist Illegal Activity:              [non_permit, OTHER, other, unknown, unknown]
+  Arborist Appeal:                        [non_permit, OTHER, other, unknown, unknown]
+  Arborist Landscape:                     [non_permit, OTHER, other, unknown, unknown]
+  Arborist Plan Review:                   [non_permit, OTHER, other, unknown, unknown]
+  Arborist Infrastructure:                [non_permit, OTHER, other, unknown, unknown]
+  Arborist Infrastructure Consent Decree: [non_permit, OTHER, other, unknown, unknown]
+  Building/Arborist/Plan Review/NA:       [non_permit, OTHER, other, unknown, unknown]
+  Building/Arborist/Appeal/NA:            [non_permit, OTHER, other, unknown, unknown]
+  Building/Arborist/Landscape/NA:         [non_permit, OTHER, other, unknown, unknown]
+  Building/Arborist/Infrastructure Consent Decree/NA: [non_permit, OTHER, other, unknown, unknown]
+  Building/Arborist/Infrastructure/NA:    [non_permit, OTHER, other, unknown, unknown]
+  Building/Change Request/NA/NA:          [non_permit, OTHER, other, unknown, unknown]
+  Kiva Impact Fees:                       [non_permit, OTHER, other, unknown, unknown]
+  Impact Fees/Fee Payor:                  [non_permit, OTHER, other, unknown, unknown]
+  Airport QCR:                            [non_permit, OTHER, other, institutional, unknown]
+  Business Licenses:                      [non_permit, OTHER, other, unknown, unknown]
+  Alcohol Licenses:                       [non_permit, OTHER, other, unknown, unknown]
+  Other Licenses:                         [non_permit, OTHER, other, unknown, unknown]
+  Vendor Licenses:                        [non_permit, OTHER, other, unknown, unknown]
+  Short Term Rental License:              [non_permit, OTHER, other, unknown, unknown]
+  Short Term Rental License Renewal:      [non_permit, OTHER, other, unknown, unknown]
+  Building Complaint:                     [non_permit, OTHER, other, unknown, unknown]
+  Open Record Request:                    [non_permit, OTHER, other, unknown, unknown]
+  Zoning Verification:                    [non_permit, OTHER, other, unknown, unknown]
+  Zoning Verification Non-Conforming:     [non_permit, OTHER, other, unknown, unknown]
+  Impact Fees:                            [non_permit, OTHER, other, unknown, unknown]
+  Impact Fees - Fees:                     [non_permit, OTHER, other, unknown, unknown]
+  Impact Fees - Fee Payor:                [non_permit, OTHER, other, unknown, unknown]
+  Noise Temporary Variance:               [non_permit, OTHER, other, unknown, unknown]
+  Outdoor Events:                         [non_permit, OTHER, other, unknown, unknown]
+  Side Walk Waiver:                       [non_permit, OTHER, other, unknown, unknown]
+  Historical Certificate of Occupancy:    [non_permit, OTHER, other, unknown, unknown]
+  Public Kiosk:                           [non_permit, OTHER, other, unknown, unknown]
+  GDOT Right of Way Permit:               [non_permit, OTHER, other, unknown, unknown]
+  Commercial QCR:                         [non_permit, OTHER, other, commercial, unknown]
+  Residential QCR:                        [non_permit, OTHER, other, residential, unknown]
+  Multi-Family QCR:                       [non_permit, OTHER, other, residential, unknown]
+  Residential Quality Control Review:     [non_permit, OTHER, other, residential, unknown]
+  Commercial Quality Control Review:      [non_permit, OTHER, other, commercial, unknown]
+  Multi-Family Quality Control Review:    [non_permit, OTHER, other, residential, unknown]
+  Airport Quality Control Review:         [non_permit, OTHER, other, institutional, unknown]
+  # ---- legacy (pre-2010): by record-number prefix, below
+  Building/Historical/NA/NA:              [legacy, DESC, DESC, DESC, DESC]
+  Building Historical Permit:             [legacy, DESC, DESC, DESC, DESC]
+
+# Record numbers that are never permits whatever their type: unsubmitted temporary
+# applications (25TMP-/26TMP-) cannot be opened and are never issued.
+non_permit_numbers: '^\d{2}TMP-'
+
+# Legacy records: the first rule whose regex matches the record number wins.
+# kind building -> category/work_class from description_rules.
+# BL*-prefixed records are the plan-review applications whose issued permit is the
+# BB- record (the BB page lists its BL* parent), so they are not counted separately.
+legacy_prefixes:
+  - ['^BB-',                     building]
+  - ['^B-',                      building]
+  - ['^BS-',                     sign]
+  - ['^(BE|BH|BP|BM)[A-Z]*-',    trade]
+  - ['^BV[A-Z]*-',               trade]
+  - ['^BL[A-Z0-9]*-',            non_permit]
+  - ['^(BCO|BTCO)-',             non_permit]
+  - ['^(BBRI|BBCC|BVCC)-',       non_permit]
+  - ['^BZ[A-Z]*-',               non_permit]
+  - ['^BA-',                     non_permit]
+  - ['^(ADDH|AREQ|QCR|ZLA|ORR|AIRC|ACRC|AMRC|ATRP|ATLS|AAPL)-', non_permit]
+
+# For category DESC: first match on the description wins; default OTHER / other.
+description_rules:
+  # a minor object within the first four words ("ERECT FENCE ...", "Repairs to ...")
+  - ['^\W*(\S+\s+){0,3}?(fences?|signs?|re-?roof\w*|roof\w*|reshingle|decks?|pools?|retaining walls?|repairs?)\b', OTHER, repair]
+  - ['\b(change of contractor|reinspection)\b',            OTHER, other]
+  - ['\b(demol\w*|demo|wreck\w*|raze)\b',                    DEMOLITION, demolition]
+  - ['\b(additions?|add|expansion|expand)\b',                ADDITION, addition]
+  - ['\b(new|erect\w*|construct\w*|build)\b',               NEW_CONSTRUCTION, new]
+  - ['\b(alter\w*|renovat\w*|remodel\w*|convert\w*|conversion|build[- ]?out|tenant finish|interior finish)\b', MAJOR_RENOVATION, alteration/renovation]
+  - ['\b(repair\w*|replace\w*|fire damage)\b',               OTHER, repair]
+
+# For occupancy DESC (legacy): first match wins; default unknown.
+occupancy_rules:
+  - ['\b(mixed[- ]use)\b',                                    mixed-use]
+  - ['\b(single[- ]family|1-fam|duplex|dwelling|residen\w*|apartments?|condo\w*|town ?homes?|townhouses?|multi[- ]?family|sfr)\b', residential]
+  - ['\b(school|church|hospital|university|college|library|fire station|police|government|public|airport|marta|assisted living|nursing|daycare|day care)\b', institutional]
+  - ['\b(warehouse|industrial|plant|factory|manufactur\w*|distribution)\b', industrial]
+  - ['\b(office|retail|store|restaurant|hotel|motel|shop\w*|commercial|bank|bar|lounge|nightclub|gas station|parking)\b', commercial]
+
+# use_type: first match on description + scope code + IBC occupancy group + type wins.
+use_type_rules:
+  - ['\b(adu|accessory dwelling|guest ?house|carriage house|garage apartment)\b', ADU]
+  - ['\b(town ?homes?|townhouses?|row ?homes?)\b',             townhome]
+  - ['\b(apartments?|multi[- ]?family|condo\w*|senior living|\d{2,} ?(units|apts))\b', multifamily 5+]
+  - ['\b(duplex|triplex|quadraplex|quadruplex|fourplex|two[- ]family|[234][- ]unit)\b', duplex/2-4 unit]
+  - ['\b(single[- ]family|1-fam|sfr|r1 single|r-3 residential|one[- ]family)\b', single-family]
+  - ['\b(hotel|motel|r-1\b)',                                  hotel]
+  - ['\b(restaurant|a-2\b|bar|lounge|nightclub|cafe|brewery|kitchen hood)\b', restaurant]
+  - ['\b(retail|store|m mercantile|mercantile|shopping|grocery)\b', retail]
+  - ['\b(office|b business)\b',                                office]
+  - ['\b(warehouse|s-1\b|s-2\b|storage|distribution|data center)\b', warehouse]
+  - ['\b(factory|f-1\b|f-2\b|manufactur\w*|industrial)\b',      industrial]
+  - ['\b(school|e educational|daycare|day care|classroom|university|college)\b', education]
+  - ['\b(hospital|i-\d\b|clinic|medical|assisted living|nursing)\b', healthcare]
+  - ['\b(church|worship|mosque|temple|synagogue)\b',           religious]
+  - ['\b(parking deck|parking garage|parking lot)\b',          parking]
+  - ['\b(residential|dwelling|house|home)\b',                  single-family]
+
+# Default use_type by occupancy_class when no rule matches.
+use_type_default:
+  residential: residential-unspecified
+  commercial: commercial-unspecified
+  institutional: institutional-unspecified
+  industrial: industrial
+  mixed-use: mixed-use
+  unknown: unknown
+
+# Keyword tags from the description (all that match).
+scope_tags:
+  roof: '\b(re-?roof\w*|roof\w*|reshingle|shingles?)\b'
+  kitchen: '\bkitchens?\b'
+  bath: '\b(bath\w*|restrooms?|toilets?)\b'
+  foundation: '\b(foundation|underpinning|footings?|piers?)\b'
+  pool: '\b(pool|spa)\b'
+  solar: '\b(solar|photovoltaic|pv)\b'
+  fence: '\bfenc\w*\b'
+  deck: '\bdecks?\b'
+  porch: '\b(porch\w*|screened)\b'
+  garage: '\b(garage|carport)\b'
+  basement: '\bbasement\b'
+  windows_doors: '\b(windows?|doors?)\b'
+  siding: '\bsiding\b'
+  retaining_wall: '\bretaining walls?\b'
+  hvac_replacement: '\b((replace|change[- ]?out)\w*.{0,30}(hvac|a/?c|furnace|heat pump|condenser)|(hvac|a/?c|furnace|heat pump|condenser).{0,30}replace\w*)\b'
+  water_heater: '\bwater heaters?\b'
+  generator: '\bgenerators?\b'
+  ev_charger: '\b(ev charg\w*|electric vehicle|car charg\w*)\b'
+  fire_repair: '\b(fire damage|fire repair|fire restoration|burn(ed|t)?)\b'
+  interior_renovation: '\b(interior (renovation|alteration|remodel|build[- ]?out|finish)\w*|tenant (finish|improvement|build[- ]?out)|white box|build[- ]?out)\b'
+  addition: '\badditions?\b'
+  adu: '\b(adu|accessory dwelling)\b'
+  elevator: '\belevators?\b'
+  sign: '\bsigns?\b'
+  demolition: '\bdemol\w*\b'
+  structural: '\bstructural\b'
+
+# Valuation upgrade (spec: "alteration with high valuation"): an OTHER building permit
+# whose valuation (2026 dollars) is at least this much counts as MAJOR_RENOVATION.
+major_renovation_value_2026usd: 250000
+
+# Status -> issued? Matching ignores case. "ambiguous" counts as issued but is flagged.
+status:
+  issued: [Issued, CO Issued, TCO Issued, Closed, Close, Closed - Passed, Closed - Approved,
+           Complete, Completed, Finaled, Final, Substantially Complete, No CO Required,
+           Expired, About to Expire, Extension Granted, Stop Work Posted, Active Construction,
+           Pending CO, Building Inspection Required, Assigned to Inspector, Inspection,
+           Reinstated, Revoked, ISSUE, Issued Date, COMP, EXPR, Permit Issued,
+           Certificate of Occupancy Issued, Temporary CO Issued, Passed, Scheduled]
+  ambiguous: [Converted, APPR, Approved, APPR W/C, PARTIAL, Approved-No Trees Destroyed, In Progress,
+              Approved-Building Only, Approved Site, Requirements Fulfilled]
+  not_issued: ['', VOID, VOIDED, Cancelled, Canceled, CANCEL, Withdrawn, Withdraw,
+               DENIED, DEN, Closed - Denied, Terminated, TERM, TERMINATE,
+               Routed for Review, In Review, Revisions Required, Revised Plans Routed,
+               Ready to Issue, Final Fee Calc, FINAL FEE, FORMAL EST, CUST EST, Accepted,
+               ACA Pending, Additional Materials Required, Additional Reviews Required,
+               Additional Review Reqd, Additional Review Required, New, Open, Invoiced,
+               Invoice Issued, Zoning Review, Potential Duplicate, Entered Date,
+               Accepted Date, Pending, Pending - Building, Received, Submitted, Plan Review,
+               Under Review, Routed for Research, Not Required, Resubmittal Required,
+               Routed for Review-Expedited, Entitlement Review]
+
+# Statuses that mark a duplicate record (excluded and counted separately).
+duplicate_statuses: [Potential Duplicate, Duplicate]
+
+# Public and institutional owners or applicants (spec: is_public_owner).
+public_owner: '\b(city of atlanta|atlanta city|fulton county|dekalb county|clayton county|state of georgia|georgia (department|dept|building authority|world congress|state university|institute of technology|tech)|board of (education|regents)|atlanta public schools|atlanta independent school|metropolitan atlanta rapid|marta|hartsfield|airport|united states|u\.?s\.? (government|postal|general services)|general services administration|housing authority|atlanta housing|development authority|invest atlanta|atlanta beltline|atlanta urban redevelopment|county of|city of)\b'
