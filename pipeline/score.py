@@ -266,7 +266,7 @@ def load_records():
     t = pq.read_table(os.path.join(ROOT, "data", "permits.parquet"), columns=[
         "source_record_id", "counted", "in_city", "event_date", "event_date_source", "category",
         "occupancy_class", "units_added", "dwelling_units", "value_for_metrics_2026usd",
-        "h3_r8", "h3_r7", "neighborhood", "npu", "parcel_id", "address_norm", "has_detail",
+        "h3_r9", "h3_r8", "h3_r7", "neighborhood", "npu", "parcel_id", "address_norm", "has_detail",
         "in_accela_search", "in_opendata", "kind"])
     return t.to_pylist()
 

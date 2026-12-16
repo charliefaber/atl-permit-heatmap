@@ -89,7 +89,7 @@ geocode:
 
 # ---------------------------------------------------------------- Phase 2: scoring
 score:
-  h3_resolutions: [8, 7]
+  h3_resolutions: [8, 7, 9]         # first one is used for validation
   COVID_PERIOD: [2020Q2, 2021Q4]
   BASELINE: all                    # all | YYYY-YYYY
   baseline_skip_partial: true      # leave quarters the archive does not fully cover out of baselines

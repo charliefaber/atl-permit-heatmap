@@ -8,9 +8,10 @@ import { money, num } from "./format";
 export type Theme = "light" | "dark";
 export type RGBA = [number, number, number, number];
 
+// 7 steps of the blue ramp (100..700), so dense and sparse areas separate.
 const SEQ: Record<Theme, string[]> = {
-  light: ["#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"],
-  dark: ["#0f4a96", "#1b64be", "#338ced", "#6aabf1", "#b6d5f8"],
+  light: ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"],
+  dark: ["#0e3d7e", "#1757ac", "#2370cd", "#338ced", "#6aabf1", "#9dc8f7", "#cce3fd"],
 };
 const DIV: Record<Theme, string[]> = {
   light: ["#c4501a", "#f7a77d", "#d4d4d4", "#84b9f3", "#1b64be"],
@@ -88,9 +89,9 @@ function quantile(sorted: number[], p: number): number {
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
 }
 
-const NICE = [1, 2.5, 5];
+const NICE = [1, 1.5, 2, 3, 5, 7.5];
 
-/** Nearest "nice" number on a log scale: 1, 2.5, 5 x 10^k. */
+/** Nearest "nice" number on a log scale: 1, 1.5, 2, 3, 5, 7.5 x 10^k. */
 export function niceLog(v: number): number {
   if (v <= 0) return 0;
   const k = Math.floor(Math.log10(v));
@@ -109,17 +110,23 @@ export function niceLog(v: number): number {
   return best;
 }
 
-/**
- * Quantile bins over the positive values. Money uses log-scale "nice" breaks
- * ($1M–$5M); counts use whole numbers.
- */
-export function sequentialScale(values: number[], theme: Theme, kind: "money" | "int" | "float"): Scale {
-  const colors = SEQ[theme];
+/** Quantile breaks (one fewer than the number of colors) over the positive values. */
+export function quantileBreaks(values: number[], n = SEQ.light.length): number[] {
   const pos = values.filter((v) => v > 0).sort((a, b) => a - b);
+  if (!pos.length) return [];
+  return Array.from({ length: n - 1 }, (_, k) => quantile(pos, (k + 1) / n));
+}
+
+/**
+ * Sequential bins from raw quantile breaks (pooled over all quarters by the export, or computed
+ * here). Money snaps to log-scale "nice" values ($1M–$2.5M); counts to whole numbers.
+ */
+export function sequentialScale(rawBreaks: number[], theme: Theme, kind: "money" | "int" | "float", minValue = 1): Scale {
+  const colors = SEQ[theme];
   let breaks: number[] = [];
-  if (pos.length) {
-    for (const p of [0.2, 0.4, 0.6, 0.8]) {
-      let b = quantile(pos, p);
+  {
+    for (const raw of rawBreaks) {
+      let b = raw;
       if (kind === "money") b = niceLog(b);
       else if (kind === "int") b = Math.ceil(b) + (Number.isInteger(b) ? 1 : 0);
       else b = Number(b.toPrecision(2));
@@ -133,7 +140,7 @@ export function sequentialScale(values: number[], theme: Theme, kind: "money" | 
     const hi = i < breaks.length ? breaks[i] : null;
     let label: string;
     if (kind === "int") {
-      const a = lo ?? (pos[0] ?? 1);
+      const a = lo ?? minValue;
       const b = hi != null ? hi - 1 : null;
       label = b == null ? `${fmt(a)}+` : a === b ? fmt(a) : `${fmt(a)}–${fmt(b)}`;
     } else {

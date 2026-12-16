@@ -3,10 +3,12 @@
 Reads data/scores/*.parquet, data/scores/quarters.json and data/permits.parquet and writes
 web/public/data/:
   manifest.json                       quarters + flags, metrics, views, credits, data-through
-  hex/r8/{quarter}.json, hex/r7/...   all permits, columnar arrays (from Phase 2 scores)
-  views/{view}/r8/{quarter}.json      one set per preset in pipeline/views.yaml
-  views/{view}/series_r8.json         per-hex series for the detail sparkline under a view
-  detail/{h3_r6}.json                 hex detail: series, baselines, top projects per year
+  hex/r{9,8,7}/{quarter}.json         all permits, columnar arrays (from Phase 2 scores)
+  views/{view}/r{9,8,7}/{quarter}.json one set per preset in pipeline/views.yaml
+  views/{view}/series_r{res}.json     per-hex series for the detail sparkline under a view
+  detail/{parent}.json                hex detail: series, baselines, top projects per year;
+                                      r8/r7 hexes grouped by their r6 parent, r9 by their r7 parent
+  manifest.json "bins"                color-bin breaks pooled over every fully covered quarter
   areas/neighborhoods.json, npu.json  simplified boundaries + per-area series
   areas/city.json                     city limits outline
   area_detail/{level}/{slug}.json     top projects per year for one neighborhood / NPU
@@ -56,6 +58,28 @@ VALUE_FIELDS = {"default": "value_for_metrics_2026usd",
                 "fees_total": "fees_total_2026usd"}
 METRICS = ["count", "value_sum", "value_median", "units_added", "teardown", "weighted"]
 TOP_PER_YEAR = 10
+RESOLUTIONS = (9, 8, 7)
+N_BINS = 7
+
+
+def detail_parent(h: str) -> str:
+    """Detail files hold r8/r7 hexes by r6 parent and r9 hexes by r7 parent (smaller files)."""
+    return h3.cell_to_parent(h, 7 if h3.get_resolution(h) == 9 else 6)
+
+
+def pooled_bins(values) -> list[float]:
+    """N_BINS-1 quantile breaks over the positive values. Pooled over all quarters so colors
+    mean the same thing in every quarter and each color covers a similar share of cells."""
+    pos = sorted(v for v in values if v is not None and v > 0)
+    if not pos:
+        return []
+    out = []
+    for k in range(1, N_BINS):
+        x = (len(pos) - 1) * k / N_BINS
+        lo = int(math.floor(x))
+        hi = min(lo + 1, len(pos) - 1)
+        out.append(round(pos[lo] + (pos[hi] - pos[lo]) * (x - lo), 3))
+    return out
 
 PERMIT_COLS = [
     "source_record_id", "counted", "in_city", "event_date", "event_date_source", "category", "kind",
@@ -212,11 +236,11 @@ def write_main_hex(out, res, table, qs):
     return sizes
 
 
-def write_view(out, vid, view, recs, qs, sc, vf_cap, vf_missing, td_ids, base_cfg, skip):
+def write_view(out, vid, view, recs, qs, sc, vf_cap, vf_missing, td_ids, base_cfg, skip, bins_out=None):
     metric = view["metric"]
     vcol = VALUE_FIELDS[view.get("value_field", "default")]
     sel = [r for r in recs if match(r, view.get("filter"))]
-    for res in (8, 7):
+    for res in RESOLUTIONS:
         groups = defaultdict(list)
         for r in sel:
             groups[r[f"h3_r{res}"]].append(r)
@@ -248,6 +272,9 @@ def write_view(out, vid, view, recs, qs, sc, vf_cap, vf_missing, td_ids, base_cf
                    "change_label": [label[h][i] for h in hs],
                    "value_coverage": [rnd(cover[h][i], 3) for h in hs]}
             dump(os.path.join(out, "views", vid, f"r{res}", f"{q}.json"), doc)
+        if bins_out is not None:
+            bins_out[f"r{res}"] = pooled_bins(x for h in series for i, x in enumerate(series[h])
+                                              if not skip or i not in skip)
         dump(os.path.join(out, "views", vid, f"series_r{res}.json"),
              {"metric": metric, "quarters": qs,
               "series": {h: [rnd(x, 2) for x in series[h]] for h in sorted(series)},
@@ -257,14 +284,14 @@ def write_view(out, vid, view, recs, qs, sc, vf_cap, vf_missing, td_ids, base_cf
 
 
 def write_details(out, recs, tables, qs, sc, base_cfg, skip, names_of):
-    """detail/{r6}.json: every r8 and r7 hex under one r6 parent."""
+    """detail/{parent}.json: see detail_parent()."""
     qi = {q: i for i, q in enumerate(qs)}
-    recs_by = {8: defaultdict(list), 7: defaultdict(list)}
+    recs_by = {res: defaultdict(list) for res in RESOLUTIONS}
     for r in recs:
-        recs_by[8][r["h3_r8"]].append(r)
-        recs_by[7][r["h3_r7"]].append(r)
-    files = defaultdict(lambda: {"r8": {}, "r7": {}})
-    for res in (8, 7):
+        for res in RESOLUTIONS:
+            recs_by[res][r[f"h3_r{res}"]].append(r)
+    files = defaultdict(dict)
+    for res in RESOLUTIONS:
         rows_by = defaultdict(list)
         for row in tables[res]:
             rows_by[row["area"]].append(row)
@@ -284,8 +311,8 @@ def write_details(out, recs, tables, qs, sc, base_cfg, skip, names_of):
             doc = {"series": ser,
                    "baseline": {k: baseline_line(ser[k], qs, sc, base_cfg, skip)
                                 for k in ("count", "weighted", "value_sum")},
-                   "projects": top_projects(recs_by[res].get(h, []), names_of, TOP_PER_YEAR if res == 8 else 5)}
-            files[h3.cell_to_parent(h, 6)][f"r{res}"][h] = doc
+                   "projects": top_projects(recs_by[res].get(h, []), names_of, 5 if res == 9 else TOP_PER_YEAR)}
+            files[detail_parent(h)].setdefault(f"r{res}", {})[h] = doc
     for p, doc in files.items():
         dump(os.path.join(out, "detail", f"{p}.json"), doc)
     return len(files)
@@ -412,10 +439,25 @@ def _pos(v):
     return round(v, 2) if v is not None and v > 0 else None
 
 
+def swap_dir(stage, out):
+    """Replace `out` with `stage`. On Windows a watcher (e.g. the Vite dev server) can hold the
+    folder open, so retry the rename, then fall back to copying the files over."""
+    shutil.rmtree(out, ignore_errors=True)
+    for _ in range(5):
+        try:
+            os.replace(stage, out)
+            return
+        except PermissionError:
+            time.sleep(0.5)
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.copytree(stage, out, dirs_exist_ok=True)
+    shutil.rmtree(stage, ignore_errors=True)
+
+
 def hex_names(recs):
     """Most common neighborhood per hex, for labels and the table view."""
     out = {}
-    for res in (8, 7):
+    for res in RESOLUTIONS:
         c = defaultdict(Counter)
         for r in recs:
             if r["neighborhood"]:
@@ -442,12 +484,11 @@ def size_report(out, qs, as_of):
             g[0] += 1
             g[1] += os.path.getsize(p)
             g[2] += gz(p) if not fn.endswith(".parquet") else os.path.getsize(p)
-    initial = [os.path.join(out, "manifest.json"), os.path.join(out, "hex", "r8", f"{as_of}.json"),
-               os.path.join(out, "hex", "r7", f"{as_of}.json")]
+    initial = [os.path.join(out, "manifest.json"), os.path.join(out, "hex", "r8", f"{as_of}.json")]
     init_gz = sum(gz(p) for p in initial if os.path.exists(p))
     lines = ["# Export report", "", f"Default quarter: {as_of}. Sizes are of the data files only; the",
              "JS bundle is reported by `npm run build`.", "",
-             f"Initial data load (manifest + r8 and r7 for {as_of}): **{init_gz / 1024:.1f} KB gzip**", "",
+             f"Initial data load (manifest + r8 for {as_of}): **{init_gz / 1024:.1f} KB gzip**", "",
              "| group | files | raw | gzip |", "|---|---:|---:|---:|"]
     for k in sorted(groups):
         n, raw, z = groups[k]
@@ -485,7 +526,7 @@ def main(argv=None):
     def names_of(r):
         return [r[k] for k in PRIVATE if r.get(k)]
 
-    tables = {res: pq.read_table(os.path.join(SCORES, f"hex_r{res}.parquet")).to_pylist() for res in (8, 7)}
+    tables = {res: pq.read_table(os.path.join(SCORES, f"hex_r{res}.parquet")).to_pylist() for res in RESOLUTIONS}
     nb = pq.read_table(os.path.join(SCORES, "neighborhood.parquet")).to_pylist()
     npu = pq.read_table(os.path.join(SCORES, "npu.parquet")).to_pylist()
     city = pq.read_table(os.path.join(SCORES, "citywide.parquet")).to_pylist()
@@ -494,11 +535,18 @@ def main(argv=None):
     shutil.rmtree(stage, ignore_errors=True)
     os.makedirs(stage)
 
-    hex_counts = {res: write_main_hex(stage, res, tables[res], qs) for res in (8, 7)}
-    print(f"hex: r8 {sum(hex_counts[8].values())} cells, r7 {sum(hex_counts[7].values())} cells over {len(qs)} quarters")
+    hex_counts = {res: write_main_hex(stage, res, tables[res], qs) for res in RESOLUTIONS}
+    print("hex: " + ", ".join(f"r{res} {sum(hex_counts[res].values())} cells" for res in RESOLUTIONS)
+          + f" over {len(qs)} quarters")
+    full = {q for i, q in enumerate(qs) if not (skip and i in skip)}
+    bins = {"main": {f"r{res}": {k: pooled_bins(r[k] for r in tables[res] if r["quarter"] in full)
+                                 for k in ("count", "value_sum", "weighted")} for res in RESOLUTIONS},
+            "views": {}}
     view_meta = []
     for vid, v in views.items():
-        n = write_view(stage, vid, v, recs, qs, sc, vf_cap, vf_missing, td_ids, base_cfg, skip)
+        vb = {}
+        n = write_view(stage, vid, v, recs, qs, sc, vf_cap, vf_missing, td_ids, base_cfg, skip, vb)
+        bins["views"][vid] = vb
         view_meta.append({"id": vid, "label": v["label"], "description": v.get("description", ""),
                           "metric": v["metric"], "value_field": v.get("value_field", "default"),
                           "filter": v.get("filter") or {}})
@@ -541,7 +589,8 @@ def main(argv=None):
                       "citywide_deviation_flag": flags[q].get("citywide_deviation_flag", False)}
                      for q in qs],
         "citywide": cw,
-        "resolutions": [8, 7],
+        "resolutions": list(RESOLUTIONS),
+        "bins": bins,
         "categories": CATS,
         "metrics": ["count", "value_sum", "weighted", "change", "value_change"],
         "change_labels": {v: k for k, v in LABELS.items()},
@@ -554,7 +603,7 @@ def main(argv=None):
                     "trailing_quarters": sc["trailing_quarters"], "baseline": base_cfg,
                     "skip_quarters": sorted(qs[i] for i in (skip or []))},
         "files": {"hex": "hex/r{res}/{quarter}.json", "view": "views/{view}/r{res}/{quarter}.json",
-                  "view_series": "views/{view}/series_r{res}.json", "detail": "detail/{h3_r6}.json",
+                  "view_series": "views/{view}/series_r{res}.json", "detail": "detail/{parent}.json",
                   "areas": "areas/{name}.json", "area_detail": "area_detail/{level}/{slug}.json",
                   "permits": "permits_public.parquet", "hex_names": "hex_names.json",
                   "methodology": "METHODOLOGY.md"},
@@ -568,8 +617,7 @@ def main(argv=None):
     dump(os.path.join(stage, "hex_names.json"), hex_names(recs))
     shutil.copyfile(os.path.join(ROOT, "docs", "METHODOLOGY.md"), os.path.join(stage, "METHODOLOGY.md"))
 
-    shutil.rmtree(OUT, ignore_errors=True)
-    os.replace(stage, OUT)
+    swap_dir(stage, OUT)
     report, init_gz = size_report(OUT, qs, qmeta["as_of_quarter"])
     os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
     with open(os.path.join(ROOT, "logs", "export_report.md"), "w", encoding="utf-8", newline="\n") as f:

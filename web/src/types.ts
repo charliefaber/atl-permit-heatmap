@@ -34,6 +34,11 @@ export interface Manifest {
   value_fields: Record<string, string>;
   builder: { min_baseline_per_year: number; trailing_quarters: number; baseline: string; skip_quarters: string[] };
   credits: { label: string; detail?: string }[];
+  /** quantile breaks pooled over every fully covered quarter, keyed by "r9" | "r8" | "r7" */
+  bins: {
+    main: Record<string, Record<"count" | "value_sum" | "weighted", number[]>>;
+    views: Record<string, Record<string, number[]>>;
+  };
 }
 
 export interface HexFile {

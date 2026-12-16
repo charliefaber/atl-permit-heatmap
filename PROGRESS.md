@@ -112,8 +112,13 @@ New sessions: read SPEC.md, then this file.
   (detail pages), so `privacy.py` also strips "X residence/house", leading "Name -" segments,
   "Mr./Mrs./Dr. Name" and residential house numbers (floored to the hundred). Spot checks of
   the exports found no owner names; recheck after tier 3 adds detail pages.
-- **2026-12-16. Diverging palette is orange <-> gray <-> blue** (no red), sequential is one blue ramp;
-  color bins are fixed when the metric/view changes, not per quarter, so playback compares like with like.
+- **2026-12-16. Diverging palette is orange <-> gray <-> blue** (no red), sequential is one blue ramp.
+- **2026-12-16. Smaller hexes and pooled bins** (after review: counts saturated, values looked flat).
+  Added H3 r9 (~0.1 km²) to scoring and export; the map shows r7 below zoom 10, r8 to zoom 12,
+  r9 above, default zoom 11 (r8). Color bins are 7 quantile steps pooled over every fully
+  covered quarter (`manifest.json` "bins"), so each color covers a similar share of cells and
+  means the same in every quarter; only category subsets fall back to the quarter on screen.
+  r9 detail files are grouped by r7 parent to keep clicks small.
 - **2026-12-15. Spec v2 tiers.** Detail tiers are 3 (high-signal), 4 (other non-trade), 6 (trade);
   supplemental tiers are 5 (for tier-3 records) and 7 (for tiers 4 and 6). Existing checkpoint rows
   were migrated from tier 5 to tier 6 for trade.

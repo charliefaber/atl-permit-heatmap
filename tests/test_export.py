@@ -87,3 +87,15 @@ def test_public_parquet_row_groups(tmp_path):
     t = f.read().to_pylist()
     assert [r["quarter"] for r in t] == ["2024Q1", "2024Q1", "2024Q2"]
     assert [r["teardown_rebuild"] for r in t] == [False, False, True]
+
+
+def test_pooled_bins_and_detail_parent():
+    from pipeline.export import N_BINS, detail_parent, pooled_bins
+    b = pooled_bins(list(range(1, 701)) + [0, None, -5])
+    assert len(b) == N_BINS - 1 and b == sorted(b) and 90 < b[0] < 110
+    assert pooled_bins([0, None]) == []
+    import h3
+    c9 = h3.latlng_to_cell(33.75, -84.39, 9)
+    c8 = h3.cell_to_parent(c9, 8)
+    assert detail_parent(c9) == h3.cell_to_parent(c9, 7)
+    assert detail_parent(c8) == h3.cell_to_parent(c9, 6)

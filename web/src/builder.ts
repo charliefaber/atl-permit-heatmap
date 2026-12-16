@@ -80,7 +80,7 @@ export function whereClause(b: BuilderState, valueCol: string): string {
   return parts.length ? parts.join(" AND ") : "TRUE";
 }
 
-export function builderSql(b: BuilderState, valueCol: string, res: 7 | 8): string {
+export function builderSql(b: BuilderState, valueCol: string, res: 7 | 8 | 9): string {
   return `SELECT h3_r${res} AS h, quarter,
       count(*)::DOUBLE AS n,
       sum(CASE WHEN ${valueCol} > 0 THEN ${valueCol} END)::DOUBLE AS vs,
@@ -143,9 +143,9 @@ export function changeSeries(s: (number | null)[], skip: Set<number>, t: number,
 export interface CustomLayer {
   metric: BuilderMetric;
   /** res -> h3 -> per-quarter metric values */
-  series: Record<7 | 8, Map<string, (number | null)[]>>;
-  coverage: Record<7 | 8, Map<string, (number | null)[]>>;
-  change: Record<7 | 8, Map<string, ChangeResult>>;
+  series: Record<7 | 8 | 9, Map<string, (number | null)[]>>;
+  coverage: Record<7 | 8 | 9, Map<string, (number | null)[]>>;
+  change: Record<7 | 8 | 9, Map<string, ChangeResult>>;
   permits: number;
 }
 
@@ -195,12 +195,12 @@ export async function runBuilder(
   const col = valueColumn(m, b.vf);
   const out: CustomLayer = {
     metric: b.metric,
-    series: { 7: new Map(), 8: new Map() },
-    coverage: { 7: new Map(), 8: new Map() },
-    change: { 7: new Map(), 8: new Map() },
+    series: { 7: new Map(), 8: new Map(), 9: new Map() },
+    coverage: { 7: new Map(), 8: new Map(), 9: new Map() },
+    change: { 7: new Map(), 8: new Map(), 9: new Map() },
     permits: 0,
   };
-  for (const res of [8, 7] as const) {
+  for (const res of [8, 7, 9] as const) {
     const t = await conn.query(builderSql(b, col, res));
     const n = new Map<string, number[]>();
     for (const row of t.toArray() as { h: string; quarter: string; n: number; vs: number | null; vm: number | null; nv: number; u: number; td: number }[]) {

@@ -15,7 +15,7 @@ import { FillStyleExtension } from "@deck.gl/extensions";
 import { cellToLatLng, cellToParent, getResolution } from "h3-js";
 import css from "./styles.css?inline";
 import { fetchJson } from "./data";
-import { CATEGORY_COLORS, changeScale, hexToRgba, sequentialScale, type Scale, type Theme } from "./color";
+import { CATEGORY_COLORS, changeScale, hexToRgba, quantileBreaks, sequentialScale, type Scale, type Theme } from "./color";
 import { CATEGORY_LABEL, CATEGORY_SHORT, esc, money, num, pct, quarterLabel, ratio } from "./format";
 import { sparkline } from "./sparkline";
 import {
@@ -26,7 +26,7 @@ import type { Cell, HexDetail, HexFile, Manifest, Project, SeriesFile, ViewFile,
 
 type Metric = "count" | "value" | "weighted" | "change";
 type ChangeOf = "activity" | "value";
-type Res = 7 | 8;
+type Res = 7 | 8 | 9;
 type Overlay = "" | "neighborhood" | "npu";
 
 interface State {
@@ -60,8 +60,10 @@ interface AreaCollection {
 }
 
 const CENTER: [number, number] = [-84.41, 33.765];
-const ZOOM = 10.6;
-const R8_ZOOM = 11.5;
+const ZOOM = 11;
+/** r7 (~5 km²) when zoomed far out, r8 (~0.7 km²) for the city, r9 (~0.1 km²) for neighborhoods. */
+const resForZoom = (z: number): Res => (z < 10 ? 7 : z < 12 ? 8 : 9);
+const HEX_SIZE: Record<Res, string> = { 7: "about 5 km²", 8: "about 0.7 km²", 9: "about 0.1 km²" };
 const STYLE: Record<Theme, string> = {
   light: "https://tiles.openfreemap.org/styles/positron",
   dark: "https://tiles.openfreemap.org/styles/dark",
@@ -90,14 +92,14 @@ const VF_LABEL: Record<string, string> = {
 
 function hatchAtlas(): HTMLCanvasElement {
   const c = document.createElement("canvas");
-  c.width = c.height = 16;
+  c.width = c.height = 32;
   const g = c.getContext("2d")!;
   g.strokeStyle = "#000";
-  g.lineWidth = 3;
-  for (const o of [-16, 0, 16]) {
+  g.lineWidth = 2;
+  for (const o of [-32, 0, 32]) {
     g.beginPath();
-    g.moveTo(o, 16);
-    g.lineTo(o + 16, 0);
+    g.moveTo(o, 32);
+    g.lineTo(o + 32, 0);
     g.stroke();
   }
   return c;
@@ -113,7 +115,7 @@ export class AtlPermitMap extends HTMLElement {
   private overlay?: MapboxOverlay;
   private state!: State;
   private theme: Theme = "light";
-  private res: Res = 7;
+  private res: Res = 8;
   private cells: Cell[] = [];
   private scale: Scale | null = null;
   private scaleKey = "";
@@ -720,13 +722,13 @@ export class AtlPermitMap extends HTMLElement {
       this.state.z = map.getZoom();
       this.state.lat = c.lat;
       this.state.lng = c.lng;
-      const res: Res = this.state.z < R8_ZOOM ? 7 : 8;
+      const res = resForZoom(this.state.z);
       if (res !== this.res) {
         this.res = res;
         this.render();
       } else this.writeHash();
     });
-    this.res = s.z < R8_ZOOM ? 7 : 8;
+    this.res = resForZoom(s.z);
     this.render();
     if (s.sel) this.select(s.sel, false);
   }
@@ -780,12 +782,12 @@ export class AtlPermitMap extends HTMLElement {
             highPrecision: true,
             stroked: false,
             extruded: false,
-            getFillColor: this.theme === "dark" ? [0, 0, 0, 150] : [255, 255, 255, 190],
+            getFillColor: this.theme === "dark" ? [0, 0, 0, 170] : [255, 255, 255, 200],
             extensions: [new FillStyleExtension({ pattern: true })],
             fillPatternAtlas: this.atlas,
-            fillPatternMapping: { hatch: { x: 0, y: 0, width: 16, height: 16, mask: true } },
+            fillPatternMapping: { hatch: { x: 0, y: 0, width: 32, height: 32, mask: true } },
             getFillPattern: () => "hatch",
-            getFillPatternScale: 0.6,
+            getFillPatternScale: 0.5,
             fillPatternMask: true,
           } as never),
         );
@@ -964,15 +966,35 @@ export class AtlPermitMap extends HTMLElement {
     const key = [s.v, s.v === "custom" ? this.customKey : "", s.m, s.cv, s.c.join(","), this.res, this.theme].join("|");
     if (key === this.scaleKey && this.scale) return;
     this.scaleKey = key;
-    this.scale =
-      s.m === "change"
-        ? changeScale(this.theme)
-        : sequentialScale(this.cells.map((c) => c.value ?? 0), this.theme, this.valueKind());
-    this.scaleQuarter = this.manifest.quarters[s.q].q;
-    // a quarter with nothing to bin must not fix empty bins for the next quarters
-    if (s.m !== "change" && !this.cells.some((c) => (c.value ?? 0) > 0)) this.scaleKey = "";
+    if (s.m === "change") {
+      this.scale = changeScale(this.theme);
+      this.binNote = "";
+      return;
+    }
+    const r = `r${this.res}`;
+    let breaks: number[] | undefined;
+    if (s.v === "" && !s.c.length) {
+      breaks = this.manifest.bins?.main[r]?.[s.m === "value" ? "value_sum" : s.m === "weighted" ? "weighted" : "count"];
+    } else if (s.v === "custom" && this.custom) {
+      const skip = new Set(this.manifest.builder.skip_quarters.map((q) => this.manifest.quarters.findIndex((x) => x.q === q)));
+      const vals: number[] = [];
+      for (const ser of this.custom.series[this.res].values()) ser.forEach((v, i) => !skip.has(i) && v && vals.push(v));
+      breaks = quantileBreaks(vals);
+    } else if (s.v && s.v !== "custom") {
+      breaks = this.manifest.bins?.views[s.v]?.[r];
+    }
+    if (breaks && breaks.length) {
+      this.binNote = "color steps from all quarters";
+    } else {
+      // category subsets: bins from the quarter on screen (fixed while the slider moves)
+      breaks = quantileBreaks(this.cells.map((c) => c.value ?? 0));
+      this.binNote = `color steps from ${quarterLabel(this.manifest.quarters[s.q].q)}`;
+      // a quarter with nothing to bin must not fix empty bins for the next quarters
+      if (!breaks.length) this.scaleKey = "";
+    }
+    this.scale = sequentialScale(breaks, this.theme, this.valueKind());
   }
-  private scaleQuarter = "";
+  private binNote = "";
 
   private fmtValue(v: number | null, change = this.state.m === "change"): string {
     if (change) return ratio(v);
@@ -1007,7 +1029,7 @@ export class AtlPermitMap extends HTMLElement {
     if (this.isValueMetric()) items.push({ color: "", label: `Fewer than ${pct(this.manifest.low_value_coverage)} of permits list a value`, hatch: true });
     const scope = this.state.v === "custom" ? "Custom view" : this.state.v ? this.currentView()?.label : this.state.c.length ? this.state.c.map((c) => CATEGORY_SHORT[c]).join(", ") : "All permits";
     el.innerHTML = `<p class="legend-title">${esc(this.metricName())}</p>
-      <p class="muted legend-scope">${esc(scope ?? "")} · per ${this.res === 8 ? "small" : "large"} hexagon${sc.kind === "sequential" ? ` · bins from ${quarterLabel(this.scaleQuarter)}` : ""}</p>
+      <p class="muted legend-scope">${esc(scope ?? "")} · per hexagon (${HEX_SIZE[this.res]})${this.binNote ? ` · ${this.binNote}` : ""}</p>
       <ul>${items.map((i) => `<li><span class="sw${i.hatch ? " hatch" : ""}" style="${i.color ? `background:${i.color}` : ""}"></span>${esc(i.label)}</li>`).join("")}</ul>`;
   }
 
@@ -1267,7 +1289,7 @@ export class AtlPermitMap extends HTMLElement {
 
   private async renderHexDetail(panel: HTMLElement, h3: string) {
     const res = getResolution(h3) as Res;
-    const file = await fetchJson<Record<string, Record<string, HexDetail>>>(this.base, `detail/${cellToParent(h3, 6)}.json`);
+    const file = await fetchJson<Record<string, Record<string, HexDetail>>>(this.base, `detail/${cellToParent(h3, res === 9 ? 7 : 6)}.json`);
     const d = file[`r${res}`]?.[h3] ?? null;
     const i = this.state.q;
     const qm = this.manifest.quarters[i];
@@ -1278,7 +1300,7 @@ export class AtlPermitMap extends HTMLElement {
     const cell = this.cells.find((c) => c.h3 === h3);
     const head = `${this.closeBtn()}
       <h2>${name ? `Near ${esc(name)}` : "Selected hexagon"}</h2>
-      <p class="muted">${res === 8 ? "About 0.7 km²" : "About 5 km²"} hexagon · ${quarterLabel(qm.q)}</p>`;
+      <p class="muted">Hexagon, ${HEX_SIZE[res]} · ${quarterLabel(qm.q)}</p>`;
     const stat = `<div class="stat"><span class="big">${cell?.label === 1 && this.state.m === "change" ? "New" : this.fmtValue(cell?.value ?? null)}</span>
       <span class="muted">${esc(this.metricName())}</span></div>`;
     let facts = "";
