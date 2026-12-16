@@ -121,6 +121,16 @@ New sessions: read SPEC.md, then this file.
   covered quarter (`manifest.json` "bins"), so each color covers a similar share of cells and
   means the same in every quarter; only category subsets fall back to the quarter on screen.
   r9 detail files are grouped by r7 parent to keep clicks small.
+- **2026-12-16. Overlays: BeltLine and MARTA** (user request). City DPCD transportation layers
+  (`pipeline/fetch_reference.py --only transit`) -> `areas/transit.json` (38 KB). Drawn in neutral
+  ink with a casing, not MARTA's line colors, so they stay legible over the multi-hue hexes;
+  BeltLine in pink (solid = completed, dashed = planned). Toggles under "Show", in the URL as `ly`.
+- **2026-12-16. Monthly time steps and intro animation** (user request). The slider steps by
+  month (`hex_m/`, `views/*/m/`, monthly pooled bins). Change vs. long-run average stays a
+  trailing-12-month score published per quarter; on a monthly slider each month shows its
+  quarter's score. On load the map plays monthly counts from the first year to the latest full
+  month (`as_of_month`) from one 63 KB file (`intro_r8.json`), ~9 s; skipped for links with a
+  date, `intro="off"`, reduced motion, or any click/drag/key. Sparklines and detail facts stay quarterly.
 - **2026-12-15. Spec v2 tiers.** Detail tiers are 3 (high-signal), 4 (other non-trade), 6 (trade);
   supplemental tiers are 5 (for tier-3 records) and 7 (for tiers 4 and 6). Existing checkpoint rows
   were migrated from tier 5 to tier 6 for trade.

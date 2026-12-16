@@ -30,7 +30,8 @@ type Res = 7 | 8 | 9;
 type Overlay = "" | "neighborhood" | "npu";
 
 interface State {
-  q: number;
+  t: number; // month index into manifest.months (the time slider)
+  q: number; // quarter index of that month (change scores, detail series)
   m: Metric;
   cv: ChangeOf;
   c: string[];
@@ -61,6 +62,7 @@ interface TransitFeature {
   properties: { kind: "rail" | "streetcar" | "beltline" | "station"; name: string; line?: string; status?: string; built?: boolean; miles?: number };
 }
 const DEFAULT_LAYERS = ["b", "t"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 interface AreaCollection {
   type: "FeatureCollection";
@@ -114,7 +116,7 @@ function hatchAtlas(): HTMLCanvasElement {
 }
 
 export class AtlPermitMap extends HTMLElement {
-  static observedAttributes = ["quarter", "metric", "theme", "height", "controls", "embed"];
+  static observedAttributes = ["quarter", "month", "metric", "theme", "height", "controls", "embed"];
 
   private root: ShadowRoot;
   private manifest!: Manifest;
@@ -166,7 +168,7 @@ export class AtlPermitMap extends HTMLElement {
     if (name === "theme") this.onThemeChange();
     if (name === "controls") this.root.querySelector(".app")?.classList.toggle("minimal", this.minimal);
     if (name === "embed") this.root.querySelector(".app")?.classList.toggle("embed", this.embed);
-    if ((name === "quarter" || name === "metric") && this.manifest) {
+    if ((name === "quarter" || name === "month" || name === "metric") && this.manifest) {
       this.state = { ...this.state, ...this.stateFromAttributes() };
       this.syncControls();
       this.render();
@@ -229,7 +231,7 @@ export class AtlPermitMap extends HTMLElement {
     <header class="head">
       <div>
         <h1>Atlanta development activity</h1>
-        <p class="sub">Building permits by area, every quarter</p>
+        <p class="sub">Building permits by area, every month</p>
       </div>
       <button class="icon toggle-controls" aria-expanded="true" aria-label="Show or hide controls">☰</button>
     </header>
@@ -274,7 +276,7 @@ export class AtlPermitMap extends HTMLElement {
   <aside class="panel detail" aria-label="Details" hidden></aside>
   <div class="legend panel" aria-label="Legend"></div>
   <div class="timeline panel">
-    <button class="icon play" aria-label="Play through quarters">▶</button>
+    <button class="icon play" aria-label="Play through the months">▶</button>
     <div class="track">
       <div class="bands" aria-hidden="true"></div>
       <input class="slider" type="range" min="0" max="0" step="1" aria-label="Quarter">
@@ -325,9 +327,8 @@ export class AtlPermitMap extends HTMLElement {
 
   private stateFromAttributes(): Partial<State> {
     const out: Partial<State> = {};
-    const q = this.getAttribute("quarter");
-    const qi = q ? this.manifest.quarters.findIndex((x) => x.q === q) : -1;
-    if (qi >= 0) out.q = qi;
+    const t = this.periodIndex(this.getAttribute("month") ?? this.getAttribute("quarter"));
+    if (t >= 0) Object.assign(out, { t, q: this.manifest.months[t].qi });
     const m = this.getAttribute("metric");
     if (m === "value_change") {
       out.m = "change";
@@ -337,10 +338,10 @@ export class AtlPermitMap extends HTMLElement {
   }
 
   private initialState(): State {
-    const qs = this.manifest.quarters;
-    const asOf = qs.findIndex((x) => x.q === this.manifest.as_of_quarter);
+    const t = this.latestMonth();
     const s: State = {
-      q: asOf >= 0 ? asOf : qs.length - 1,
+      t,
+      q: this.manifest.months[t].qi,
       m: "count",
       cv: "activity",
       c: [],
@@ -354,15 +355,18 @@ export class AtlPermitMap extends HTMLElement {
       lng: CENTER[0],
       ...this.stateFromAttributes(),
     };
-    if (this.hasAttribute("sync-url")) Object.assign(s, this.parseHash(location.hash));
+    const fromHash = this.hasAttribute("sync-url") ? this.parseHash(location.hash) : {};
+    Object.assign(s, fromHash);
+    // a shared link or a `quarter`/`month` attribute names a date: show it, don't animate
+    this.timeGiven = "t" in fromHash || this.hasAttribute("quarter") || this.hasAttribute("month");
     return s;
   }
 
   private parseHash(hash: string): Partial<State> {
     const p = new URLSearchParams(hash.replace(/^#/, ""));
     const out: Partial<State> = {};
-    const qi = this.manifest.quarters.findIndex((x) => x.q === p.get("q"));
-    if (qi >= 0) out.q = qi;
+    const t = this.periodIndex(p.get("t") ?? p.get("q"));
+    if (t >= 0) Object.assign(out, { t, q: this.manifest.months[t].qi });
     const m = p.get("m");
     if (m && METRICS.some((x) => x.id === m)) out.m = m as Metric;
     if (p.get("cv") === "value") out.cv = "value";
@@ -384,6 +388,37 @@ export class AtlPermitMap extends HTMLElement {
     return out;
   }
 
+  /** Month index for "2024-07", or the last month of "2024Q3"; -1 if unknown. */
+  private periodIndex(v: string | null): number {
+    if (!v) return -1;
+    const ms = this.manifest.months;
+    const i = ms.findIndex((x) => x.m === v);
+    if (i >= 0) return i;
+    const qi = this.manifest.quarters.findIndex((x) => x.q === v);
+    return qi < 0 ? -1 : this.lastMonthOf(qi);
+  }
+
+  private lastMonthOf(qi: number): number {
+    let r = -1;
+    this.manifest.months.forEach((x, i) => x.qi === qi && (r = i));
+    return r;
+  }
+
+  private latestMonth(): number {
+    const i = this.manifest.months.findIndex((x) => x.m === this.manifest.as_of_month);
+    return i >= 0 ? i : this.manifest.months.length - 1;
+  }
+
+  private setT(t: number) {
+    this.state.t = t;
+    this.state.q = this.manifest.months[t].qi;
+  }
+
+  private monthLabel(t = this.state.t): string {
+    const [y, mo] = this.manifest.months[t].m.split("-");
+    return `${MONTHS[Number(mo) - 1]} ${y}`;
+  }
+
   private catShort(c: string) {
     return ({ NEW_CONSTRUCTION: "new", DEMOLITION: "demo", MAJOR_RENOVATION: "reno", ADDITION: "add", TRADE: "trade", OTHER: "other" } as Record<string, string>)[c];
   }
@@ -393,7 +428,7 @@ export class AtlPermitMap extends HTMLElement {
   private hashString(): string {
     const s = this.state;
     const p = new URLSearchParams();
-    p.set("q", this.manifest.quarters[s.q].q);
+    p.set("t", this.manifest.months[s.t].m);
     p.set("m", s.m);
     if (s.m === "change" && s.cv === "value") p.set("cv", "value");
     if (s.c.length) p.set("c", s.c.map((c) => this.catShort(c)).join(","));
@@ -521,11 +556,13 @@ export class AtlPermitMap extends HTMLElement {
     this.$(".show-table").addEventListener("click", () => this.showTable());
 
     // timeline
-    const qs = m.quarters;
+    // the slider steps by month; flags (COVID, migration, partial) come from each month's quarter
+    const qs = m.months.map((x) => ({ ...m.quarters[x.qi], m: x.m }));
     const slider = this.$<HTMLInputElement>(".slider");
     slider.max = String(qs.length - 1);
     slider.addEventListener("input", () => {
-      this.state.q = Number(slider.value);
+      this.stopIntro();
+      this.setT(Number(slider.value));
       this.render();
     });
     const pctX = (i: number) => (i / Math.max(1, qs.length - 1)) * 100;
@@ -553,7 +590,7 @@ export class AtlPermitMap extends HTMLElement {
     runs("transition");
     this.$(".bands").innerHTML = bands.join("");
     this.$(".years").innerHTML = qs
-      .map((x, i) => (x.q.endsWith("Q1") && Number(x.q.slice(0, 4)) % 2 === 0 ? `<span style="left:${pctX(i)}%">${x.q.slice(0, 4)}</span>` : ""))
+      .map((x, i) => (x.m.endsWith("-01") && Number(x.m.slice(0, 4)) % 2 === 0 ? `<span style="left:${pctX(i)}%">${x.m.slice(0, 4)}</span>` : ""))
       .join("");
     this.$(".play").addEventListener("click", () => this.togglePlay());
 
@@ -694,10 +731,10 @@ export class AtlPermitMap extends HTMLElement {
       this.$<HTMLDetailsElement>(".builder").open = true;
     }
     const slider = this.$<HTMLInputElement>(".slider");
-    slider.value = String(s.q);
+    slider.value = String(s.t);
     const q = this.manifest.quarters[s.q];
-    slider.setAttribute("aria-valuetext", quarterLabel(q.q));
-    this.$(".qlabel").textContent = quarterLabel(q.q);
+    slider.setAttribute("aria-valuetext", this.monthLabel());
+    this.$(".qlabel").textContent = this.monthLabel();
     let note = "";
     if (s.v === "" && s.c.length && (s.m === "weighted" || s.m === "change"))
       note = "Weighted activity and change use every category. Use “Build your own view” for one category's change.";
@@ -767,8 +804,78 @@ export class AtlPermitMap extends HTMLElement {
       } else this.writeHash();
     });
     this.res = resForZoom(s.z);
-    this.render();
+    if (this.shouldIntro()) this.runIntro();
+    else this.render();
     if (s.sel) this.select(s.sel, false);
+  }
+
+  // ------------------------------------------------------------------ load-time animation
+
+  private timeGiven = false;
+  private introTimer: number | null = null;
+  private introActive = false;
+
+  private shouldIntro(): boolean {
+    const s = this.state;
+    return (
+      !this.timeGiven &&
+      this.getAttribute("intro") !== "off" &&
+      !this.reducedMotion.matches &&
+      s.v === "" && s.m === "count" && !s.c.length && !s.sel && this.res === 8
+    );
+  }
+
+  /** Plays the permit counts month by month from the first year to the latest full month
+   * (about 9 s), from one small file. Any click, drag, wheel or key press skips to the end. */
+  private async runIntro() {
+    this.introActive = true;
+    const stop = () => this.stopIntro();
+    for (const ev of ["pointerdown", "wheel", "keydown"]) this.addEventListener(ev, stop, { once: true, passive: true });
+    let data: { months: string[]; h3: string[]; data: [number[], number[]][] };
+    try {
+      data = await fetchJson(this.base, "intro_r8.json");
+    } catch {
+      this.stopIntro();
+      return;
+    }
+    if (!this.introActive) return;
+    const end = this.latestMonth();
+    let t = Math.max(0, data.data.findIndex((d) => d[0].length > 0));
+    this.scale = sequentialScale(this.manifest.bins.monthly.r8.count, this.theme, "int");
+    this.scaleKey = "";
+    this.binNote = "color steps from all months";
+    this.hideStatus();
+    const note = this.$(".period-note");
+    const stepMs = Math.max(30, Math.min(120, 9000 / Math.max(1, end - t)));
+    const draw = () => {
+      this.setT(t);
+      const [idx, cnt] = data.data[t];
+      this.cells = idx.map((k, j) => ({ h3: data.h3[k], value: cnt[j], label: 0, coverage: null, count: cnt[j], idx: -1 }));
+      this.updateLayers();
+      this.syncControls();
+      note.hidden = false;
+      note.textContent = `Permits by month since ${this.monthLabel(0).slice(-4)} · click anywhere to skip`;
+      if (t === 0 || this.manifest.months[t].m.endsWith("-01")) this.renderLegend();
+    };
+    draw();
+    this.introTimer = window.setInterval(() => {
+      if (!this.introActive) return;
+      if (t >= end) {
+        this.stopIntro();
+        return;
+      }
+      t++;
+      draw();
+    }, stepMs);
+  }
+
+  private stopIntro() {
+    if (!this.introActive) return;
+    this.introActive = false;
+    if (this.introTimer != null) clearInterval(this.introTimer);
+    this.introTimer = null;
+    this.setT(this.latestMonth());
+    this.render();
   }
 
   private hexLayerData() {
@@ -806,7 +913,7 @@ export class AtlPermitMap extends HTMLElement {
         pickable: !this.state.ov,
         autoHighlight: !this.state.ov,
         highlightColor: [255, 255, 255, 70],
-        updateTriggers: { getFillColor: [this.scaleKey, this.theme, this.state.q] },
+        updateTriggers: { getFillColor: [this.scaleKey, this.theme, this.state.t] },
       }),
     );
     if (this.isValueMetric()) {
@@ -945,6 +1052,8 @@ export class AtlPermitMap extends HTMLElement {
     const token = ++this.renderToken;
     const s = this.state;
     const q = this.manifest.quarters[s.q].q;
+    const month = this.manifest.months[s.t].m;
+    const monthly = s.m !== "change"; // change scores are trailing-12-month, published per quarter
     const res = this.res;
     this.syncControls();
     this.writeHash();
@@ -952,32 +1061,30 @@ export class AtlPermitMap extends HTMLElement {
     try {
       let cells: Cell[];
       if (s.v === "") {
-        const f = await fetchJson<HexFile>(this.base, `hex/r${res}/${q}.json`);
+        const f = await fetchJson<HexFile>(this.base, monthly ? `hex_m/r${res}/${month}.json` : `hex/r${res}/${q}.json`);
         if (token !== this.renderToken) return;
         this.hexFile = f;
-
         cells = this.mainCells(f);
-        this.prefetch(`hex/r${res}`, s.q);
+        this.prefetch(monthly ? `hex_m/r${res}` : `hex/r${res}`, monthly);
       } else if (s.v === "custom") {
         if (!s.b) throw new Error("No custom view defined");
         await this.ensureCustom(s.b);
         if (token !== this.renderToken) return;
-        cells = this.customCells(res, s.q);
+        cells = this.customCells(res, s.q, s.t);
         this.hexFile = null;
       } else {
-        const f = await fetchJson<ViewFile>(this.base, `views/${s.v}/r${res}/${q}.json`);
+        const f = await fetchJson<ViewFile>(this.base, monthly ? `views/${s.v}/m/r${res}/${month}.json` : `views/${s.v}/r${res}/${q}.json`);
         if (token !== this.renderToken) return;
-
         this.hexFile = null;
         cells = f.h3.map((h, i) => ({
           h3: h,
-          value: s.m === "change" ? f.change[i] : f.value[i],
-          label: s.m === "change" ? f.change_label[i] : 0,
+          value: monthly ? f.value[i] : f.change[i],
+          label: monthly ? 0 : f.change_label[i],
           coverage: f.value_coverage[i],
           count: null,
           idx: i,
         }));
-        this.prefetch(`views/${s.v}/r${res}`, s.q);
+        this.prefetch(monthly ? `views/${s.v}/m/r${res}` : `views/${s.v}/r${res}`, monthly);
       }
       window.clearTimeout(slow);
       this.cells = cells;
@@ -986,7 +1093,7 @@ export class AtlPermitMap extends HTMLElement {
       this.renderLegend();
       const visible = cells.filter((c) => this.scale?.colorOf(c.value, c.label));
       if (!visible.length)
-        this.showStatus("empty", cells.some((c) => (c.count ?? 0) > 0) ? "No permits with a listed value this quarter for this selection." : "");
+        this.showStatus("empty", cells.some((c) => (c.count ?? 0) > 0) ? "No permits with a listed value this month for this selection." : "");
       else this.hideStatus();
       this.summarize(visible);
       if (s.sel) this.renderDetail();
@@ -997,9 +1104,9 @@ export class AtlPermitMap extends HTMLElement {
     }
   }
 
-  private prefetch(dir: string, qi: number) {
-    const next = this.manifest.quarters[qi + 1];
-    if (next) fetchJson(this.base, `${dir}/${next.q}.json`).catch(() => {});
+  private prefetch(dir: string, monthly: boolean) {
+    const next = monthly ? this.manifest.months[this.state.t + 1]?.m : this.manifest.quarters[this.state.q + 1]?.q;
+    if (next) fetchJson(this.base, `${dir}/${next}.json`).catch(() => {});
   }
 
   private mainCells(f: HexFile): Cell[] {
@@ -1039,15 +1146,23 @@ export class AtlPermitMap extends HTMLElement {
     }
   }
 
-  private customCells(res: Res, qi: number): Cell[] {
+  /** Monthly values; change from the month's quarter. */
+  private customCells(res: Res, qi: number, t: number): Cell[] {
     const c = this.custom!;
     const out: Cell[] = [];
-    for (const [h, s] of c.series[res]) {
-      const ch = c.change[res].get(h);
-      const v = this.state.m === "change" ? (ch?.change[qi] ?? null) : s[qi];
-      const label = this.state.m === "change" ? (ch?.label[qi] ?? 3) : 0;
-      if (v == null && label !== 1) continue;
-      out.push({ h3: h, value: v, label, coverage: c.coverage[res].get(h)?.[qi] ?? null, count: null, idx: 0 });
+    if (this.state.m === "change") {
+      for (const [h, ch] of c.change[res]) {
+        const v = ch.change[qi] ?? null;
+        const label = ch.label[qi] ?? 3;
+        if (v == null && label !== 1) continue;
+        out.push({ h3: h, value: v, label, coverage: c.coverage[res].get(h)?.[qi] ?? null, count: null, idx: 0 });
+      }
+      return out;
+    }
+    for (const [h, s] of c.seriesM[res]) {
+      const v = s[t];
+      if (v == null || v === 0) continue;
+      out.push({ h3: h, value: v, label: 0, coverage: c.coverageM[res].get(h)?.[t] ?? null, count: null, idx: 0 });
     }
     return out;
   }
@@ -1072,22 +1187,24 @@ export class AtlPermitMap extends HTMLElement {
     }
     const r = `r${this.res}`;
     let breaks: number[] | undefined;
+    // monthly values: color steps pooled over every fully covered month
     if (s.v === "" && !s.c.length) {
-      breaks = this.manifest.bins?.main[r]?.[s.m === "value" ? "value_sum" : s.m === "weighted" ? "weighted" : "count"];
+      breaks = this.manifest.bins?.monthly?.[r]?.[s.m === "value" ? "value_sum" : s.m === "weighted" ? "weighted" : "count"];
     } else if (s.v === "custom" && this.custom) {
-      const skip = new Set(this.manifest.builder.skip_quarters.map((q) => this.manifest.quarters.findIndex((x) => x.q === q)));
+      const skipQ = new Set(this.manifest.builder.skip_quarters.map((q) => this.manifest.quarters.findIndex((x) => x.q === q)));
+      const ms = this.manifest.months;
       const vals: number[] = [];
-      for (const ser of this.custom.series[this.res].values()) ser.forEach((v, i) => !skip.has(i) && v && vals.push(v));
+      for (const ser of this.custom.seriesM[this.res].values()) ser.forEach((v, i) => !skipQ.has(ms[i].qi) && v && vals.push(v));
       breaks = quantileBreaks(vals);
     } else if (s.v && s.v !== "custom") {
-      breaks = this.manifest.bins?.views[s.v]?.[r];
+      breaks = this.manifest.bins?.views[s.v]?.[`m_${r}`];
     }
     if (breaks && breaks.length) {
-      this.binNote = "color steps from all quarters";
+      this.binNote = "color steps from all months";
     } else {
-      // category subsets: bins from the quarter on screen (fixed while the slider moves)
+      // category subsets: bins from the month on screen (fixed while the slider moves)
       breaks = quantileBreaks(this.cells.map((c) => c.value ?? 0));
-      this.binNote = `color steps from ${quarterLabel(this.manifest.quarters[s.q].q)}`;
+      this.binNote = `color steps from ${this.monthLabel()}`;
       // a quarter with nothing to bin must not fix empty bins for the next quarters
       if (!breaks.length) this.scaleKey = "";
     }
@@ -1099,6 +1216,12 @@ export class AtlPermitMap extends HTMLElement {
     if (change) return ratio(v);
     const k = this.valueKind();
     return k === "money" ? money(v) : k === "float" ? num(v, 1) : num(v);
+  }
+
+  /** What the colors on screen cover: a month, or for change the 12 months to its quarter's end. */
+  private periodLabel(): string {
+    if (this.state.m !== "change") return this.monthLabel();
+    return `12 months to ${this.monthLabel(this.lastMonthOf(this.state.q))}`;
   }
 
   private metricName(): string {
@@ -1173,7 +1296,7 @@ export class AtlPermitMap extends HTMLElement {
   }
 
   private summarize(visible: Cell[]) {
-    const q = quarterLabel(this.manifest.quarters[this.state.q].q);
+    const q = this.periodLabel();
     const top = this.ranked(visible)[0];
     const name = top ? this.hexNames[`r${this.res}`]?.[top.h3] : null;
     this.$(".summary").textContent =
@@ -1280,20 +1403,22 @@ export class AtlPermitMap extends HTMLElement {
       clearInterval(this.playTimer);
       this.playTimer = null;
       btn.textContent = "▶";
-      btn.setAttribute("aria-label", "Play through quarters");
+      btn.setAttribute("aria-label", "Play through the months");
       return;
     }
-    if (this.state.q >= this.manifest.quarters.length - 1) this.state.q = 0;
+    this.stopIntro();
+    if (this.state.t >= this.manifest.months.length - 1) this.setT(0);
     btn.textContent = "❚❚";
     btn.setAttribute("aria-label", "Pause");
+    // ~0.8 s per quarter, one month at a time
     this.playTimer = window.setInterval(() => {
-      if (this.state.q >= this.manifest.quarters.length - 1) {
+      if (this.state.t >= this.manifest.months.length - 1) {
         this.togglePlay();
         return;
       }
-      this.state.q++;
+      this.setT(this.state.t + 1);
       this.render();
-    }, 800);
+    }, 270);
     this.render();
   }
 
@@ -1321,7 +1446,7 @@ export class AtlPermitMap extends HTMLElement {
 
   private showTable() {
     const d = this.$<HTMLDialogElement>(".table-dialog");
-    const q = quarterLabel(this.manifest.quarters[this.state.q].q);
+    const q = this.periodLabel();
     let rows: { key: string; name: string; value: string }[];
     const ov = this.state.ov;
     if (ov && this.areas[ov] && this.state.v === "") {
@@ -1421,13 +1546,13 @@ export class AtlPermitMap extends HTMLElement {
     const cell = this.cells.find((c) => c.h3 === h3);
     const head = `${this.closeBtn()}
       <h2>${name ? `Near ${esc(name)}` : "Selected hexagon"}</h2>
-      <p class="muted">Hexagon, ${HEX_SIZE[res]} · ${quarterLabel(qm.q)}</p>`;
+      <p class="muted">Hexagon, ${HEX_SIZE[res]}</p>`;
     const stat = `<div class="stat"><span class="big">${cell?.label === 1 && this.state.m === "change" ? "New" : this.fmtValue(cell?.value ?? null)}</span>
-      <span class="muted">${esc(this.metricName())}</span></div>`;
+      <span class="muted">${esc(this.metricName())} · ${esc(this.periodLabel())}</span></div>`;
     let facts = "";
     if (d) {
       const t4 = d.series.teardown.slice(Math.max(0, i - 3), i + 1).reduce<number>((a, b) => a + (b ?? 0), 0);
-      facts = `<dl class="facts">
+      facts = `<h3>${quarterLabel(qm.q)}</h3><dl class="facts">
         <div><dt>Permits</dt><dd>${num(d.series.count[i])}</dd></div>
         <div><dt>Permit value</dt><dd>${money(d.series.value_sum[i])}<small> (listed on ${pct(d.series.value_coverage[i])})</small></dd></div>
         <div><dt>Change vs. avg</dt><dd>${ratio(d.series.change[i])}</dd></div>
@@ -1440,7 +1565,7 @@ export class AtlPermitMap extends HTMLElement {
       if (idx >= 0) {
         const counts = this.manifest.categories.map((c) => ({ c, n: this.hexFile!.by_category[c].count[idx] }));
         const total = counts.reduce((a, b) => a + b.n, 0) || 1;
-        mix = `<h3>Permit mix, ${quarterLabel(qm.q)}</h3><ul class="mix">${counts
+        mix = `<h3>Permit mix, ${this.state.m === "change" ? quarterLabel(qm.q) : this.monthLabel()}</h3><ul class="mix">${counts
           .map(
             ({ c, n }) =>
               `<li><span class="mix-label">${esc(CATEGORY_SHORT[c])}</span><span class="bar"><i style="width:${(n / total) * 100}%;background:${CATEGORY_COLORS[this.theme][c]}"></i></span><span class="num">${num(n)}</span></li>`,
@@ -1459,7 +1584,7 @@ export class AtlPermitMap extends HTMLElement {
         fmt,
         title: `${ser.label} by quarter`,
         onPick: (k) => {
-          this.state.q = k;
+          this.setT(this.lastMonthOf(k));
           this.render();
         },
       }),
@@ -1506,7 +1631,7 @@ export class AtlPermitMap extends HTMLElement {
         fmt,
         title: `${label} by quarter`,
         onPick: (k) => {
-          this.state.q = k;
+          this.setT(this.lastMonthOf(k));
           this.render();
         },
       }),

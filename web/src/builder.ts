@@ -80,8 +80,9 @@ export function whereClause(b: BuilderState, valueCol: string): string {
   return parts.length ? parts.join(" AND ") : "TRUE";
 }
 
-export function builderSql(b: BuilderState, valueCol: string, res: 7 | 8 | 9): string {
-  return `SELECT h3_r${res} AS h, quarter,
+export function builderSql(b: BuilderState, valueCol: string, res: 7 | 8 | 9, period: "quarter" | "month" = "quarter"): string {
+  const p = period === "month" ? "strftime(event_date, '%Y-%m')" : "quarter";
+  return `SELECT h3_r${res} AS h, ${p} AS quarter,
       count(*)::DOUBLE AS n,
       sum(CASE WHEN ${valueCol} > 0 THEN ${valueCol} END)::DOUBLE AS vs,
       median(CASE WHEN ${valueCol} > 0 THEN ${valueCol} END)::DOUBLE AS vm,
@@ -146,6 +147,9 @@ export interface CustomLayer {
   series: Record<7 | 8 | 9, Map<string, (number | null)[]>>;
   coverage: Record<7 | 8 | 9, Map<string, (number | null)[]>>;
   change: Record<7 | 8 | 9, Map<string, ChangeResult>>;
+  /** the same metric by month (the map's time steps) */
+  seriesM: Record<7 | 8 | 9, Map<string, (number | null)[]>>;
+  coverageM: Record<7 | 8 | 9, Map<string, (number | null)[]>>;
   permits: number;
 }
 
@@ -198,8 +202,32 @@ export async function runBuilder(
     series: { 7: new Map(), 8: new Map(), 9: new Map() },
     coverage: { 7: new Map(), 8: new Map(), 9: new Map() },
     change: { 7: new Map(), 8: new Map(), 9: new Map() },
+    seriesM: { 7: new Map(), 8: new Map(), 9: new Map() },
+    coverageM: { 7: new Map(), 8: new Map(), 9: new Map() },
     permits: 0,
   };
+  const months = m.months.map((x) => x.m);
+  const mi = new Map(months.map((x, i) => [x, i]));
+  type Row = { h: string; quarter: string; n: number; vs: number | null; vm: number | null; nv: number; u: number; td: number };
+  const pick = (row: Row) =>
+    b.metric === "count" ? row.n
+    : b.metric === "value_sum" ? (row.vs ?? 0)
+    : b.metric === "value_median" ? row.vm
+    : b.metric === "units_added" ? row.u
+    : row.td;
+  for (const res of [8, 7, 9] as const) {
+    const t = await conn.query(builderSql(b, col, res, "month"));
+    for (const row of t.toArray() as Row[]) {
+      const i = mi.get(row.quarter);
+      if (i == null) continue;
+      if (!out.seriesM[res].has(row.h)) {
+        out.seriesM[res].set(row.h, new Array(months.length).fill(b.metric === "value_median" ? null : 0));
+        out.coverageM[res].set(row.h, new Array(months.length).fill(null));
+      }
+      out.seriesM[res].get(row.h)![i] = pick(row);
+      out.coverageM[res].get(row.h)![i] = row.n ? row.nv / row.n : null;
+    }
+  }
   for (const res of [8, 7, 9] as const) {
     const t = await conn.query(builderSql(b, col, res));
     const n = new Map<string, number[]>();

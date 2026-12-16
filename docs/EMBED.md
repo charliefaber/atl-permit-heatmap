@@ -24,7 +24,8 @@ Serve `web/dist/` anywhere static. For a subpath, build with
 | attribute | values | default |
 |---|---|---|
 | `data-base-url` | URL of the `data/` folder | `data/` relative to the page |
-| `quarter` | `2024Q3` | latest complete quarter |
+| `month` | `2024-07` | latest full month (the map plays up to it on load) |
+| `quarter` | `2024Q3` (shows its last month) | |
 | `metric` | `count`, `value`, `weighted`, `change`, `value_change` | `count` |
 | `height` | pixels or any CSS length | `600px` |
 | `theme` | `auto`, `light`, `dark` | `auto` |
@@ -32,6 +33,7 @@ Serve `web/dist/` anywhere static. For a subpath, build with
 | `engine-base-url` | folder with the DuckDB-WASM files | `../duckdb/` from the data URL |
 | `methodology-url` | link in the detail panel | `../methodology.html` from the data URL |
 | `share-url` | page URL used by "Copy link" | the current page |
+| `intro` | `off` skips the load-time animation | plays, unless a date is given or the reader prefers reduced motion |
 
 It uses shadow DOM, so blog CSS doesn't leak in and its CSS doesn't leak out. It works in
 Markdown/MDX wherever raw HTML is allowed. The data host must allow CORS for the page's
@@ -64,4 +66,5 @@ The frame reports its height; this listener resizes it:
 ## 3. Standalone
 
 `index.html` is the full explorer. The view state lives in the URL hash
-(`#q=2024Q3&m=change&c=new,demo&z=13&lat=33.75&lng=-84.39&sel=<h3>`), so any view is a link.
+(`#t=2024-07&m=change&c=new,demo&z=13&lat=33.75&lng=-84.39&sel=<h3>&ly=b,t`), so any view is a
+link. `q=2024Q3` is still accepted. A link with a date opens there without the intro animation.

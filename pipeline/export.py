@@ -8,7 +8,10 @@ web/public/data/:
   views/{view}/series_r{res}.json     per-hex series for the detail sparkline under a view
   detail/{parent}.json                hex detail: series, baselines, top projects per year;
                                       r8/r7 hexes grouped by their r6 parent, r9 by their r7 parent
-  manifest.json "bins"                color-bin breaks pooled over every fully covered quarter
+  hex_m/r{res}/{YYYY-MM}.json         monthly counts / value / weighted per hex (the map's time steps)
+  views/{view}/m/r{res}/{YYYY-MM}.json monthly view values
+  intro_r8.json                       every month's r8 counts in one file (load-time animation)
+  manifest.json "bins"                color-bin breaks pooled over every fully covered quarter/month
   areas/neighborhoods.json, npu.json  simplified boundaries + per-area series
   areas/city.json                     city limits outline
   areas/transit.json                  BeltLine, MARTA rail + stations, streetcar (map overlay)
@@ -28,6 +31,7 @@ Run: .venv\\Scripts\\python.exe -m pipeline.export
 from __future__ import annotations
 
 import gzip
+from datetime import date, timedelta
 import json
 import math
 import os
@@ -152,19 +156,20 @@ def load_views(path=VIEWS) -> dict:
     return views
 
 
-def metric_series(recs, metric, value_col, qs, sc, vf_cap, vf_missing, td_ids):
-    """Per-quarter value of one metric for one group of records."""
+def metric_series(recs, metric, value_col, qs, sc, vf_cap, vf_missing, td_ids, key="quarter"):
+    """Per-period value of one metric for one group of records (periods = quarters, or months
+    with key="month")."""
     qi = {q: i for i, q in enumerate(qs)}
     if metric == "value_median":
         buckets = [[] for _ in qs]
         for r in recs:
             v = r[value_col]
             if v is not None and v > 0:
-                buckets[qi[r["quarter"]]].append(v)
+                buckets[qi[r[key]]].append(v)
         return [statistics.median(b) if b else None for b in buckets]
     out = [0.0] * len(qs)
     for r in recs:
-        i = qi[r["quarter"]]
+        i = qi[r[key]]
         if metric == "count":
             out[i] += 1
         elif metric == "value_sum":
@@ -237,7 +242,12 @@ def write_main_hex(out, res, table, qs):
     return sizes
 
 
-def write_view(out, vid, view, recs, qs, sc, vf_cap, vf_missing, td_ids, base_cfg, skip, bins_out=None):
+def write_view(out, vid, view, recs, qs, sc, vf_cap, vf_missing, td_ids, base_cfg, skip, bins_out=None,
+               months=None):
+    """Quarterly files (value + change) and, with `months`, monthly files (value only; the
+    map takes change from the month's quarter)."""
+    month_i = {m: i for i, m in enumerate(months or [])}
+    month_q = {m: qs.index(month_quarter(m)) for m in (months or [])}
     metric = view["metric"]
     vcol = VALUE_FIELDS[view.get("value_field", "default")]
     sel = [r for r in recs if match(r, view.get("filter"))]
@@ -273,6 +283,29 @@ def write_view(out, vid, view, recs, qs, sc, vf_cap, vf_missing, td_ids, base_cf
                    "change_label": [label[h][i] for h in hs],
                    "value_coverage": [rnd(cover[h][i], 3) for h in hs]}
             dump(os.path.join(out, "views", vid, f"r{res}", f"{q}.json"), doc)
+        if months:
+            mvals = []
+            full_m = [i for i, m in enumerate(months) if not (skip and month_q[m] in skip)]
+            mseries = {}
+            for h, rs in groups.items():
+                ms = metric_series(rs, metric, vcol, months, sc, vf_cap, vf_missing, td_ids, key="month")
+                mc = metric_series(rs, "count", vcol, months, sc, vf_cap, vf_missing, td_ids, key="month")
+                mv = [0] * len(months)
+                for r in rs:
+                    v = r[vcol]
+                    if v is not None and v > 0:
+                        mv[month_i[r["month"]]] += 1
+                mseries[h] = (ms, [(mv[i] / mc[i]) if mc[i] else None for i in range(len(months))])
+                mvals.extend(ms[i] for i in full_m)
+            nd = 0 if metric in ("count", "units_added", "teardown", "value_sum", "value_median") else 2
+            for i, m in enumerate(months):
+                hs = sorted(h for h in mseries if (mseries[h][0][i] or 0) > 0)
+                dump(os.path.join(out, "views", vid, "m", f"r{res}", f"{m}.json"),
+                     {"month": m, "res": res, "view": vid, "metric": metric, "h3": hs,
+                      "value": [rnd(mseries[h][0][i], nd) for h in hs],
+                      "value_coverage": [rnd(mseries[h][1][i], 3) for h in hs]})
+            if bins_out is not None:
+                bins_out[f"m_r{res}"] = pooled_bins(mvals)
         if bins_out is not None:
             bins_out[f"r{res}"] = pooled_bins(x for h in series for i, x in enumerate(series[h])
                                               if not skip or i not in skip)
@@ -282,6 +315,74 @@ def write_view(out, vid, view, recs, qs, sc, vf_cap, vf_missing, td_ids, base_cf
               "baseline": {h: baseline_line(series[h], qs, sc, base_cfg, skip) for h in sorted(series)}
               if metric != "value_median" else {}})
     return len(sel)
+
+
+def month_quarter(m: str) -> str:
+    y, mo = m.split("-")
+    return f"{y}Q{(int(mo) - 1) // 3 + 1}"
+
+
+def months_of(qs) -> list[str]:
+    out = []
+    for q in qs:
+        y, n = q.split("Q")
+        out.extend(f"{y}-{(int(n) - 1) * 3 + k:02d}" for k in (1, 2, 3))
+    return out
+
+
+def last_full_month(data_through: str) -> str:
+    """The latest month the data fully covers: the month of data_through if that is its last
+    day, else the month before."""
+    d = date.fromisoformat(data_through)
+    if (d + timedelta(days=1)).month != d.month:
+        return f"{d.year}-{d.month:02d}"
+    p = d.replace(day=1) - timedelta(days=1)
+    return f"{p.year}-{p.month:02d}"
+
+
+def write_monthly(out, recs, months, sc, vf_cap, vf_missing, skip_months):
+    """hex_m/r{res}/{YYYY-MM}.json (count, weighted, value_sum, value_coverage, by_category) and
+    intro_r8.json (counts for every month in one file, for the load-time animation).
+    Returns pooled monthly bins per resolution."""
+    mi = {m: i for i, m in enumerate(months)}
+    bins = {}
+    for res in RESOLUTIONS:
+        cell = defaultdict(lambda: defaultdict(lambda: {"count": 0, "weighted": 0.0, "value_sum": 0.0, "nv": 0,
+                                                         "by_cat": Counter(), "val_cat": Counter()}))
+        for r in recs:
+            c = cell[r["month"]][r[f"h3_r{res}"]]
+            c["count"] += 1
+            c["weighted"] += record_points(r, sc, vf_cap, None, True, vf_missing)
+            c["by_cat"][r["category"]] += 1
+            v = r["value_for_metrics_2026usd"]
+            if v is not None and v > 0:
+                c["value_sum"] += v
+                c["nv"] += 1
+                c["val_cat"][r["category"]] += v
+        pooled = {"count": [], "weighted": [], "value_sum": []}
+        intro_h3 = sorted({h for m in cell for h in cell[m]}) if res == 8 else []
+        hidx = {h: i for i, h in enumerate(intro_h3)}
+        intro = []
+        for m in months:
+            hs = sorted(cell[m]) if m in cell else []
+            rows = [cell[m][h] for h in hs]
+            if mi[m] not in skip_months:
+                for k in pooled:
+                    pooled[k].extend(r[k] for r in rows)
+            dump(os.path.join(out, "hex_m", f"r{res}", f"{m}.json"), {
+                "month": m, "res": res, "h3": hs,
+                "count": [r["count"] for r in rows],
+                "weighted": [rnd(r["weighted"], 2) for r in rows],
+                "value_sum": [rnd(r["value_sum"]) for r in rows],
+                "value_coverage": [rnd(r["nv"] / r["count"], 3) for r in rows],
+                "by_category": {c: {"count": [r["by_cat"][c] for r in rows],
+                                    "value_sum": [rnd(r["val_cat"][c]) for r in rows]} for c in CATS}})
+            if res == 8:
+                intro.append([[hidx[h] for h in hs], [r["count"] for r in rows]])
+        if res == 8:
+            dump(os.path.join(out, "intro_r8.json"), {"months": months, "h3": intro_h3, "data": intro})
+        bins[f"r{res}"] = {k: pooled_bins(v) for k, v in pooled.items()}
+    return bins
 
 
 def write_details(out, recs, tables, qs, sc, base_cfg, skip, names_of):
@@ -556,6 +657,10 @@ def main(argv=None):
         r["quarter"] = qkey(r["event_date"])
     qset = set(qs)
     recs = [r for r in recs if r["quarter"] in qset]
+    for r in recs:
+        r["month"] = r["event_date"].strftime("%Y-%m")
+    months = months_of(qs)
+    skip_months = {i for i, m in enumerate(months) if skip and qs.index(month_quarter(m)) in skip}
     td_ids = {r["source_record_id"] for r in teardowns(recs, sc["teardown_rebuild_months"])}
 
     def names_of(r):
@@ -577,10 +682,12 @@ def main(argv=None):
     bins = {"main": {f"r{res}": {k: pooled_bins(r[k] for r in tables[res] if r["quarter"] in full)
                                  for k in ("count", "value_sum", "weighted")} for res in RESOLUTIONS},
             "views": {}}
+    bins["monthly"] = write_monthly(stage, recs, months, sc, vf_cap, vf_missing, skip_months)
+    print(f"monthly: {len(months)} months x {len(RESOLUTIONS)} resolutions")
     view_meta = []
     for vid, v in views.items():
         vb = {}
-        n = write_view(stage, vid, v, recs, qs, sc, vf_cap, vf_missing, td_ids, base_cfg, skip, vb)
+        n = write_view(stage, vid, v, recs, qs, sc, vf_cap, vf_missing, td_ids, base_cfg, skip, vb, months)
         bins["views"][vid] = vb
         view_meta.append({"id": vid, "label": v["label"], "description": v.get("description", ""),
                           "metric": v["metric"], "value_field": v.get("value_field", "default"),
@@ -618,6 +725,8 @@ def main(argv=None):
         "built": qmeta.get("built"),
         "data_through": qmeta["data_through"],
         "as_of_quarter": qmeta["as_of_quarter"],
+        "as_of_month": min(last_full_month(qmeta["data_through"]), months[-1]),
+        "months": [{"m": m, "qi": qs.index(month_quarter(m))} for m in months],
         "cutover_date": str(cfg["CUTOVER_DATE"]),
         "covid_period": [str(x) for x in sc["COVID_PERIOD"]],
         "quarters": [{"q": q, "partial_coverage": flags[q]["partial_coverage"],
@@ -639,7 +748,8 @@ def main(argv=None):
                     "trailing_quarters": sc["trailing_quarters"], "baseline": base_cfg,
                     "skip_quarters": sorted(qs[i] for i in (skip or []))},
         "files": {"hex": "hex/r{res}/{quarter}.json", "view": "views/{view}/r{res}/{quarter}.json",
-                  "view_series": "views/{view}/series_r{res}.json", "detail": "detail/{parent}.json",
+                  "view_series": "views/{view}/series_r{res}.json", "detail": "detail/{parent}.json", "hex_month": "hex_m/r{res}/{month}.json",
+                  "view_month": "views/{view}/m/r{res}/{month}.json", "intro": "intro_r8.json",
                   "areas": "areas/{name}.json", "area_detail": "area_detail/{level}/{slug}.json",
                   "permits": "permits_public.parquet", "hex_names": "hex_names.json",
                   "methodology": "METHODOLOGY.md"},

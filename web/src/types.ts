@@ -22,6 +22,10 @@ export interface Manifest {
   built: string;
   data_through: string;
   as_of_quarter: string;
+  /** latest month the data fully covers; the map lands here */
+  as_of_month: string;
+  /** every month in range, with the index of its quarter in `quarters` */
+  months: { m: string; qi: number }[];
   cutover_date: string;
   covid_period: [string, string];
   quarters: QuarterMeta[];
@@ -37,7 +41,9 @@ export interface Manifest {
   /** quantile breaks pooled over every fully covered quarter, keyed by "r9" | "r8" | "r7" */
   bins: {
     main: Record<string, Record<"count" | "value_sum" | "weighted", number[]>>;
+    /** per view: "r8" quarterly breaks and "m_r8" monthly breaks */
     views: Record<string, Record<string, number[]>>;
+    monthly: Record<string, Record<"count" | "value_sum" | "weighted", number[]>>;
   };
 }
 
