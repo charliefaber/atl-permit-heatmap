@@ -1,11 +1,14 @@
-# Pipeline entry points. On Windows without make, run the commands directly
-# using the project environment directly: .venv\Scripts\python.exe -m pipeline.<module>.
-# (In a new PowerShell window `python` may be Anaconda, which has no uv.)
-PY := uv run python
+# Pipeline entry points. Uses the project venv directly (in a new PowerShell window
+# `python` may be Anaconda, which has no uv). Recipes work under both cmd and sh.
+ifeq ($(OS),Windows_NT)
+PY := ".venv/Scripts/python.exe"
+else
+PY := .venv/bin/python
+endif
 TIER ?= 2
 ARGS ?=
 
-.PHONY: setup snapshot archive archive-status archive-check backup reference parse merge score build test
+.PHONY: setup snapshot archive archive-status archive-check backup reference parse merge score export dev web-build docker build test
 
 setup:
 	uv sync
@@ -38,7 +41,25 @@ merge:               ## Phase 1: -> data/permits.parquet + .duckdb, logs/merge_r
 score:               ## Phase 2: -> data/scores/, docs/VALIDATION.md
 	$(PY) -m pipeline.score
 
-build: parse merge score
+export:              ## Phase 3: -> web/public/data/, logs/export_report.md
+	$(PY) -m pipeline.export
+
+web/node_modules/.package-lock.json: web/package.json
+	cd web && npm install
+
+web/public/data/manifest.json:
+	$(PY) -m pipeline.export
+
+dev: web/node_modules/.package-lock.json web/public/data/manifest.json   ## Phase 4: local map at http://localhost:5173/
+	cd web && npm run dev
+
+web-build: web/node_modules/.package-lock.json export   ## static site in web/dist/, component in web/dist/lib/
+	cd web && npm run build
+
+docker: web/public/data/manifest.json   ## static build served by nginx at http://localhost:8080/
+	docker compose up --build -d
+
+build: parse merge score export
 
 test:
-	uv run pytest -q
+	$(PY) -m pytest -q

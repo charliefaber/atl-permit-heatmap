@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Where Atlanta is building: building permits by area and quarter, from City of Atlanta records." />
+    <meta name="color-scheme" content="light dark" />
+    <title>Atlanta Development Activity Map</title>
+    <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
+    <style>
+      html, body { margin: 0; height: 100%; background: #f9f9f9; }
+      @media (prefers-color-scheme: dark) { html, body { background: #0b0b0b; } }
+      atl-permit-map { height: 100vh; height: 100dvh; }
+      html.embed atl-permit-map { height: 100vh; }
+      noscript { display: block; padding: 2rem; font: 16px system-ui, sans-serif; }
+    </style>
+  </head>
+  <body>
+    <atl-permit-map sync-url data-base-url="data/" theme="auto" controls="full"></atl-permit-map>
+    <noscript>This map needs JavaScript. See the <a href="methodology.html">methodology</a> for how the data is built.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

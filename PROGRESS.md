@@ -31,6 +31,23 @@ New sessions: read SPEC.md, then this file.
 - **Phase 2** (2026-12-16). `pipeline/score.py` -> `data/scores/` (hex r8/r7, neighborhood, NPU,
   citywide by quarter; `quarters.json` flags), `docs/VALIDATION.md`, `docs/METHODOLOGY.md`.
   354 tests pass. Rerun everything with `parse`, `merge`, `score` as the archive grows.
+- **Archiver priorities** (2026-12-16, approved): tier-3 priority bands on (newest first, then
+  2024-10..2025-09 to fill the open-data hole, then 2015..2022-09 new/commercial/multifamily,
+  then the rest of 2015..2022-09); `26TMP-` records skipped; tier 4 cut to construction-related
+  types (`tier4_skip_non_permit`). Dry run: tier 3 56,068 left, tier 4 28,250 left (was 240,338).
+  The running archiver picks this up only after a restart (`--resume`).
+- **Phase 3** (2026-12-16). `pipeline/privacy.py` (description scrubbing, public location),
+  `pipeline/views.yaml` (6 presets), `pipeline/export.py` -> `web/public/data/`;
+  `logs/export_report.md` has the sizes. Initial data load 19 KB gzip; detail files 1.3 MB gzip
+  total (23 files, up to ~180 KB each, loaded on click); `permits_public.parquet` 9.1 MB
+  (one row group per quarter, loaded only by the builder). Output is byte-identical across runs.
+- **Phase 4** (2026-12-16). `web/`: Vite + TypeScript web component `<atl-permit-map>` (MapLibre 6
+  + deck.gl 9 H3 layers, OpenFreeMap basemap, DuckDB-WASM builder self-hosted in `public/duckdb/`).
+  `make dev` -> http://localhost:5173/; `make docker` -> nginx at http://localhost:8080/;
+  `make web-build` -> `web/dist/` (site) and `web/dist/lib/` (component). Embedding: `docs/EMBED.md`.
+  Bundle: main JS 674 KB gzip + MapLibre worker ~150 KB gzip; first view ~0.85 MB gzip in all.
+  Checked in headless Chromium: desktop, 360 px, dark embed, the spec's builder example.
+  Not done yet: Lighthouse run, Safari/iOS/Android/Firefox testing, hatch-pattern check (see Open questions).
 
 ## Next
 0. Rerun `parse` -> `merge` -> `score` whenever the archive has grown (each is offline except
@@ -39,14 +56,19 @@ New sessions: read SPEC.md, then this file.
 1. Review `docs/ARCHIVE_CHECK.md` and decide on the tier-3 order proposed in `docs/RECON.md`,
    then start the long run: tier 2 full history (about 3-4 h), then tier 3 (about 370 pages/h,
    so roughly 34K pages by 2026-12-19).
-2. Set `BACKUP_DIR` in `.env` and run `.venv\Scripts\python.exe -m pipeline.backup` daily.
+2. Set `BACKUP_DIR` in `.env` and run `.venv\Scripts\python.exe -m pipeline.backup` daily
+   (approved 2026-12-16; waiting for the backup path).
 3. 0d on 2026-12-21: second open-data snapshot, plus a tier-2 pass over the last 30 days. Windows
    already marked done are not re-fetched, so that pass needs a re-search option (not built yet).
 
 ## Open questions
 - **Open data has a hole: no records opened 2024-10 to 2025-08** in the live layer (it jumps from
-  2024Q3 to 2025-09). Values for that year can only come from detail pages, so add
-  `{start: 2024-10-01, end: 2025-09-30}` to the tier-3 priority proposal.
+  2024Q3 to 2025-09). Values for that year can only come from detail pages (now tier-3 band 2).
+- **Map reflects archive coverage.** Quarters whose tier-2 windows are not done show no permits
+  (e.g. 2016Q2), and permit values exist for ~9% of permits, mostly recent detail pages, so value
+  maps and value-change views lean high in recent quarters. Both improve as the archive fills.
+- **Low-value-coverage hatch.** The deck.gl FillStyleExtension pattern may render as a flat wash
+  rather than stripes; check visually and switch to an outline style if so.
 - **Event dates are mostly not issue dates yet.** 91% of counted permits use the search-export
   date because their detail page (workflow "Issued" mark) is not archived; open data gives the
   issue date only while a record's status is still "Issued". Flag `event_date_not_issue_date`;
@@ -56,8 +78,7 @@ New sessions: read SPEC.md, then this file.
 - **Legacy BL\* records** (KIVA plan-review applications, e.g. BLR1-) are treated as not
   permits because each issued BB- permit lists its BL\* application as parent. Confirm when
   legacy pages are archived.
-- **Airport.** Most Hartsfield-Jackson permits geocode outside the official city-limits polygon,
-  so the spec's boundary rule drops them from the map (they stay in `permits`). Keep that?
+- ~~Airport~~: decided 2026-12-16, see Decisions.
 - **Value metrics are thin**: 9% of scored permits have a usable value today (open data only).
 - **Tier-3 order (proposal in `docs/RECON.md`).** Valuation exists only on detail pages for
   2015-01 → 2022-09. Fetch those years first (high-dollar types first), or keep the spec's newest
@@ -83,6 +104,16 @@ New sessions: read SPEC.md, then this file.
 - The open-data layer stopped updating on 2026-11-19 (it was reportedly nightly before).
 
 ## Decisions
+- **2026-12-16. Airport stays off the map.** Permits outside the city-limits polygon (most of
+  Hartsfield-Jackson) stay in `permits` but not on the map, per the spec's boundary rule.
+- **2026-12-16. Exports are gitignored for now.** `web/public/data/` is rebuilt by `make export`
+  and changes with every archive run; commit it at publishing (Phase 5).
+- **2026-12-16. Description privacy is heuristic.** Only ~44 records have owner/contractor names
+  (detail pages), so `privacy.py` also strips "X residence/house", leading "Name -" segments,
+  "Mr./Mrs./Dr. Name" and residential house numbers (floored to the hundred). Spot checks of
+  the exports found no owner names; recheck after tier 3 adds detail pages.
+- **2026-12-16. Diverging palette is orange <-> gray <-> blue** (no red), sequential is one blue ramp;
+  color bins are fixed when the metric/view changes, not per quarter, so playback compares like with like.
 - **2026-12-15. Spec v2 tiers.** Detail tiers are 3 (high-signal), 4 (other non-trade), 6 (trade);
   supplemental tiers are 5 (for tier-3 records) and 7 (for tiers 4 and 6). Existing checkpoint rows
   were migrated from tier 5 to tier 6 for trade.

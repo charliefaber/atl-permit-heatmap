@@ -1,0 +1,5 @@
+node_modules/
+dist/
+public/duckdb/
+# exports are rebuilt by `make export`; committed at publish time (Phase 5)
+public/data/
