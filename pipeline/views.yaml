@@ -1,0 +1,50 @@
+# Preset views for the map's view picker. `make export` precomputes hex files for each one,
+# so these load without the custom-view parquet.
+#
+# filter:   {field: value | [values] | {not: [values]} | {min: x, max: y}}
+#           fields are permits_public.parquet columns; scope_tags matches if any tag matches.
+# metric:   count | value_sum | value_median | units_added | teardown | weighted
+# value_field: valuation_declared | valuation_calculated | fees_total | default
+#           (all in 2026 dollars; default = the merged value used everywhere else)
+
+residential_reno_declared:
+  label: "Residential renovations & additions (declared value)"
+  description: "Renovations, additions and repairs to homes, by the value the applicant declared."
+  filter: {occupancy_class: residential, work_class: {not: [new, demolition]}}
+  metric: value_sum
+  value_field: valuation_declared
+
+new_housing:
+  label: "New housing units"
+  description: "Dwelling units added by new residential construction permits."
+  filter: {category: NEW_CONSTRUCTION, occupancy_class: residential}
+  metric: units_added
+  value_field: default
+
+demolitions:
+  label: "Demolitions"
+  description: "Demolition permits of every kind."
+  filter: {category: DEMOLITION}
+  metric: count
+  value_field: default
+
+commercial_investment:
+  label: "Commercial & institutional investment"
+  description: "Total permit value for commercial, industrial and institutional work."
+  filter: {occupancy_class: [commercial, industrial, institutional]}
+  metric: value_sum
+  value_field: default
+
+teardowns:
+  label: "Teardown → rebuild"
+  description: "New construction on a lot that had a demolition permit in the previous 36 months."
+  filter: {category: NEW_CONSTRUCTION}
+  metric: teardown
+  value_field: default
+
+public_projects:
+  label: "Public & institutional projects"
+  description: "Permits for work owned by the city, county, state, schools, MARTA and similar public bodies."
+  filter: {is_public_owner: true}
+  metric: count
+  value_field: default
