@@ -131,8 +131,8 @@ button, select, input { font: inherit; color: inherit; }
 .slider::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--accent); }
 .years { position: absolute; left: 8px; right: 8px; bottom: 0; height: 13px; font-size: 10.5px; color: var(--ink-2); }
 .years span { position: absolute; transform: translateX(-50%); }
-.tl-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.qlabel { font-weight: 600; min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 13px; }
+.tl-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 9.5em; } /* fixed: a changing label must not resize the slider */
+.qlabel { font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 13px; }
 .win button { padding: 2px 8px; font-size: 11.5px; }
 .win button:disabled { opacity: 0.45; cursor: not-allowed; }
 .period-note { position: absolute; left: 50%; transform: translateX(-50%); bottom: 102px; z-index: 2; margin: 0;
@@ -243,7 +243,7 @@ th, td { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: lef
 .narrow .legend .legend-overlays, .narrow .legend .legend-scope { display: none; }
 .narrow .legend ul { grid-template-columns: 1fr 1fr; column-gap: 8px; }
 .narrow .timeline { flex-wrap: wrap; height: auto; row-gap: 0; }
-.narrow .tl-side { order: -1; flex-direction: row; align-items: center; justify-content: space-between; width: 100%; }
+.narrow .tl-side { order: -1; flex: 0 0 100%; flex-direction: row; align-items: center; justify-content: space-between; width: 100%; }
 .narrow .years span:nth-child(even), .narrow .tl-covid-label { display: none; }
 .narrow .legend { bottom: 112px; }
 .narrow .tl-side .qlabel { font-size: 12px; }
