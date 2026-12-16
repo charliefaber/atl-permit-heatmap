@@ -112,7 +112,9 @@ New sessions: read SPEC.md, then this file.
   (detail pages), so `privacy.py` also strips "X residence/house", leading "Name -" segments,
   "Mr./Mrs./Dr. Name" and residential house numbers (floored to the hundred). Spot checks of
   the exports found no owner names; recheck after tier 3 adds detail pages.
-- **2026-12-16. Diverging palette is orange <-> gray <-> blue** (no red), sequential is one blue ramp.
+- **2026-12-16. Palettes.** Diverging (change) is orange <-> gray <-> blue (no red). Sequential
+  (counts, value, weighted) is 7-step viridis at the user's request (2026-12-16), replacing the spec's
+  single-hue blue: yellow = low on the light map, purple = low on the dark map.
 - **2026-12-16. Smaller hexes and pooled bins** (after review: counts saturated, values looked flat).
   Added H3 r9 (~0.1 km²) to scoring and export; the map shows r7 below zoom 10, r8 to zoom 12,
   r9 above, default zoom 11 (r8). Color bins are 7 quantile steps pooled over every fully

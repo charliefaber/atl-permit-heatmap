@@ -1,6 +1,6 @@
 /**
- * Color scales. Sequential = one hue (blue), light -> dark on a light map and dark -> light on a
- * dark map, so "near zero" always recedes toward the basemap. Diverging = orange (below the
+ * Color scales. Sequential = viridis (yellow -> purple on a light map, purple -> yellow on a dark
+ * map), so "near zero" always recedes toward the basemap. Diverging = orange (below the
  * long-run average) <-> gray (about average) <-> blue (above), centered on 1.0x. No red.
  */
 import { money, num } from "./format";
@@ -8,10 +8,13 @@ import { money, num } from "./format";
 export type Theme = "light" | "dark";
 export type RGBA = [number, number, number, number];
 
-// 7 steps of the blue ramp (100..700), so dense and sparse areas separate.
+// 7 viridis steps (multi-hue, perceptually ordered, colorblind-safe, no red). Hue and lightness
+// both change from step to step. Low values take the end closest to the basemap: yellow on the
+// light map, deep purple on the dark one.
+const VIRIDIS = ["#fde725", "#90d743", "#35b779", "#21918c", "#31688e", "#443983", "#440154"];
 const SEQ: Record<Theme, string[]> = {
-  light: ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"],
-  dark: ["#0e3d7e", "#1757ac", "#2370cd", "#338ced", "#6aabf1", "#9dc8f7", "#cce3fd"],
+  light: VIRIDIS,
+  dark: [...VIRIDIS].reverse(),
 };
 const DIV: Record<Theme, string[]> = {
   light: ["#c4501a", "#f7a77d", "#d4d4d4", "#84b9f3", "#1b64be"],
