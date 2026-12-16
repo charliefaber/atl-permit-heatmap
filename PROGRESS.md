@@ -67,6 +67,12 @@ New sessions: read SPEC.md, then this file.
   Non-Conforming, Subdivision Quality Control Review, Airport Concessions and the legacy
   prefixes BCOC- (certificates of occupancy) and ##CAP- (building complaints). r8 cube
   125 -> 561 KB.
+- **Public build and new map style** (2026-12-16): grid cells are drawn as a heatmap gradient
+  when zoomed out (zoom < 12) that cross-fades into circles sized by value (area-proportional)
+  when zoomed in; change scores are circles at every zoom. Thin value coverage is a hollow ring
+  instead of hatching. Descriptions are no longer exported anywhere. `make site` builds
+  `web/dist-public/` (no builder, no DuckDB, no permit parquet; 12.8 MB) for GitHub Pages;
+  tested embedded by iframe in a mock blog at a subpath.
 
 ## Next
 0. Rerun `parse` -> `merge` -> `score` whenever the archive has grown (each is offline except
@@ -123,6 +129,14 @@ New sessions: read SPEC.md, then this file.
 - The open-data layer stopped updating on 2026-11-19 (it was reportedly nightly before).
 
 ## Decisions
+- **2026-12-16. Permit descriptions are not published** (SPEC Phase 3 allowed scrubbed ones).
+  Legacy descriptions run names and phone numbers into other text (a contractor's name, then a
+  phone number glued to a preceding digit), which the scrubber missed in 867 public rows. `description` is now in
+  `export.PRIVATE`; detail panels show date, category, value and block only.
+- **2026-12-16. Hexagon fills replaced by a gradient (zoomed out) and circles (zoomed in)**, at
+  the owner's request. Same H3 aggregates and color breaks; areas stay choropleths.
+- **2026-12-16. Public site has no custom-view builder** (`make site`, `VITE_LEAN=1`): keeps the
+  site small and keeps permit-level rows off the public host. The full build still has it.
 - **2026-12-16. Data cubes replace per-period files (spec Phase 3 deviation).** The spec's
   `hex/r8/{quarter}.json`, `views/...` and per-hex series in `detail/` are replaced by
   `cube/{geo}.{hash}.bin` (r7, r8, r9, neighborhood, npu: counts, weighted points, value,

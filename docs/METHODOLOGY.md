@@ -51,13 +51,18 @@ Bureau's free geocoder. Permits that fall outside the city limits (from the city
 boundary file) are left off the map. That includes much of Hartsfield-Jackson airport,
 which lies outside the official city limits polygon.
 
-The map groups permits into hexagons about 0.7 km² in size (the H3 grid at resolution 8),
-with larger hexagons (resolution 7) for zoomed-out views. Neighborhood and NPU
-(Neighborhood Planning Unit) totals use the city's official boundaries.
+The map groups permits into grid cells about 0.7 km² in size (the H3 hexagonal grid at
+resolution 8), with larger cells (resolution 7, about 5 km²) farther out and smaller ones
+(resolution 9, about 0.1 km²) close in. Zoomed out, the map shades the city as a smooth
+gradient that blends neighboring cells to show where activity concentrates; zoomed in, each
+cell is a circle whose area is proportional to its value. Change scores are always circles,
+colored by direction. Neighborhood and NPU (Neighborhood Planning Unit) totals use the
+city's official boundaries.
 
 To protect privacy, nothing published shows a residential house number: addresses appear
 only as a block ("700 block Brookline St SW"). Owner, applicant and contractor names are
-never published.
+never published, and neither are the permits' free-text work descriptions, because older
+ones often contain names and phone numbers.
 
 ## The numbers on the map
 

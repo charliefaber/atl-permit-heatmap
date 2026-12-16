@@ -107,6 +107,9 @@ button, select, input { font: inherit; color: inherit; }
 .legend li { display: flex; align-items: center; gap: 6px; }
 .sw { width: 14px; height: 14px; border-radius: 3px; flex: none; }
 .sw.hatch { background: repeating-linear-gradient(135deg, var(--ink-2) 0 2px, transparent 2px 5px); border: 1px solid var(--line); }
+.legend.grid .sw { border-radius: 50%; }
+.legend.grid .sw.hatch { background: transparent; border: 2px solid var(--ink-2); }
+.legend-note { margin: 4px 0 0; font-size: 11px; }
 
 /* timeline: citywide bars of the metric on the map, the window, the slider */
 .timeline { left: 10px; right: 10px; bottom: 26px; height: 68px; display: flex; align-items: center; gap: 10px; padding: 6px 12px; }

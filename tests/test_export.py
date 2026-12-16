@@ -56,14 +56,14 @@ def test_value_median_views_are_rejected(tmp_path):
         load_views(str(bad))
 
 
-def test_project_entry_hides_residential_address():
+def test_project_entry_hides_residential_address_and_description():
     r = {"event_date": date(2024, 5, 1), "category": "ADDITION", "value_for_metrics_2026usd": 80_000.4,
          "description": "Smith residence addition at 742 Brookline St", "occupancy_class": "residential",
          "is_public_owner": False, "address_norm": "742 BROOKLINE ST SW, ATLANTA",
          "block_label": "700 block Brookline St SW", "owner_name": "Jane Smith"}
     e = project_entry(r, lambda rec: [rec["owner_name"]])
     assert e[0] == "2024-05-01" and e[2] == 80_000
-    assert "Smith" not in e[3] and "742" not in e[3] and e[4] == "700 block Brookline St SW"
+    assert e[3] is None and e[4] == "700 block Brookline St SW"
 
 
 def test_public_parquet_has_no_private_columns():

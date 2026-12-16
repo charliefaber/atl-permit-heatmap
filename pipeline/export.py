@@ -52,7 +52,7 @@ import yaml
 
 from .config import ROOT, load_config
 from .cube import CubeWriter, content_name
-from .privacy import public_location, scrub_description
+from .privacy import public_location
 from .score import CATS, qkey, record_points, teardowns
 
 SCORES = os.path.join(ROOT, "data", "scores")
@@ -83,7 +83,9 @@ PERMIT_COLS = [
     "is_revision", "suspect_value", "h3_r9", "h3_r8", "h3_r7", "block_label", "address_norm",
     "parcel_id", "neighborhood", "npu", "council_district", "zip", "description",
     "owner_name", "applicant_name", "contractor_name"]
-PRIVATE = ("owner_name", "applicant_name", "contractor_name")
+# Free-text descriptions are never published: legacy (pre-2010) ones carry names, phone numbers
+# and street addresses run together with other text, which no scrubber removes reliably.
+PRIVATE = ("owner_name", "applicant_name", "contractor_name", "description")
 
 
 # ---------------------------------------------------------------- helpers
@@ -148,13 +150,11 @@ def load_views(path=VIEWS) -> dict:
 
 
 def project_entry(r, names_of) -> list:
-    """[date, category, value, description, location] — public-safe."""
-    residential = r["occupancy_class"] not in ("commercial", "institutional", "industrial") \
-        and not r["is_public_owner"]
-    desc = scrub_description(r["description"], names_of(r), residential=residential)
+    """[date, category, value, None, location] — public-safe. The description slot stays (the
+    client reads positions) but is always empty: see PRIVATE."""
     v = r["value_for_metrics_2026usd"]
     return [r["event_date"].isoformat(), r["category"], rnd(v) if v and v > 0 else None,
-            desc, public_location(r)]
+            None, public_location(r)]
 
 
 def top_projects(recs, names_of, n=TOP_PER_YEAR):
@@ -466,7 +466,7 @@ PUBLIC_SCHEMA = pa.schema([
     ("teardown_rebuild", pa.bool_()), ("weighted_points", pa.float32()),
     ("h3_r9", pa.string()), ("h3_r8", pa.string()), ("h3_r7", pa.string()),
     ("block_label", pa.string()), ("neighborhood", pa.string()), ("npu", pa.string()),
-    ("council_district", pa.string()), ("zip", pa.string()), ("description", pa.string())])
+    ("council_district", pa.string()), ("zip", pa.string())])
 
 
 def write_public_parquet(path, recs, qs, sc, vf_cap, vf_missing, td_ids, names_of):
@@ -487,8 +487,6 @@ def write_public_parquet(path, recs, qs, sc, vf_cap, vf_missing, td_ids, names_o
                 j += 1
             batch = []
             for r in rows[i:j]:
-                residential = r["occupancy_class"] not in ("commercial", "institutional", "industrial") \
-                    and not r["is_public_owner"]
                 batch.append({
                     "quarter": q, "year": r["event_date"].year, "event_date": r["event_date"],
                     "event_date_source": r["event_date_source"], "category": r["category"],
@@ -506,9 +504,7 @@ def write_public_parquet(path, recs, qs, sc, vf_cap, vf_missing, td_ids, names_o
                     "weighted_points": round(record_points(r, sc, vf_cap, None, True, vf_missing), 3),
                     "h3_r9": r["h3_r9"], "h3_r8": r["h3_r8"], "h3_r7": r["h3_r7"],
                     "block_label": r["block_label"], "neighborhood": r["neighborhood"],
-                    "npu": r["npu"], "council_district": r["council_district"], "zip": r["zip"],
-                    "description": scrub_description(r["description"], names_of(r),
-                                                     residential=residential)})
+                    "npu": r["npu"], "council_district": r["council_district"], "zip": r["zip"]})
             writer.write_table(pa.Table.from_pylist(batch, schema=PUBLIC_SCHEMA),
                                row_group_size=len(batch) + 1)
             i = j

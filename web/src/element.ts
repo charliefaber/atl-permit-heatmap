@@ -18,7 +18,7 @@ import css from "./styles.css?inline";
 import { fetchJson } from "./data";
 import { Cube, fetchCubeBuffer, h3Res } from "./cube";
 import { LABEL, breaksFrom, changeAll, movers, topN, type ChangeAll, type ChangeCfg } from "./analysis";
-import { MapView, NEW_BIN, areaFeatures, bounds, hexFeatures, type FC, type Feature } from "./mapview";
+import { MapView, NEW_BIN, areaFeatures, bounds, gridFeatures, type FC, type Feature } from "./mapview";
 import { Timeline, WINDOWS, windowLabel, monthName } from "./timeline";
 import { CATEGORY_COLORS, CHANGE_BREAKS, changeScale, sequentialScale, type Scale, type Theme } from "./color";
 import { CATEGORY_LABEL, CATEGORY_SHORT, esc, money, num, pct, ratio } from "./format";
@@ -28,6 +28,10 @@ import {
   type BuilderState, type Dimension,
 } from "./builder";
 import type { AreaProps, Geo, Manifest, Project, ViewMeta } from "./types";
+
+/** Public build (`npm run build:public`): no custom-view builder, so no query engine and no
+ * permit-level download ship with the site. */
+const LEAN = import.meta.env.VITE_LEAN === "1";
 
 type Metric = "count" | "value" | "weighted" | "teardown" | "units" | "change";
 type ChangeOf = "activity" | "value";
@@ -88,9 +92,9 @@ const CENTER: [number, number] = [-84.41, 33.765];
 const ZOOM = 11;
 const resForZoom = (z: number) => (z < 10 ? 7 : z < 12 ? 8 : 9);
 const UNIT: Record<Geo, string> = {
-  r7: "per hexagon (about 5 km²)",
-  r8: "per hexagon (about 0.7 km²)",
-  r9: "per hexagon (about 0.1 km²)",
+  r7: "per grid cell (about 5 km²)",
+  r8: "per grid cell (about 0.7 km²)",
+  r9: "per grid cell (about 0.1 km²)",
   neighborhood: "per neighborhood",
   npu: "per NPU",
 };
@@ -274,7 +278,7 @@ export class AtlPermitMap extends HTMLElement {
       <div class="row full-only geo-row">
         <div class="seg geo" role="radiogroup" aria-label="Show by">
           <span class="muted">By</span>
-          <button role="radio" data-g="hex">Hexagon</button>
+          <button role="radio" data-g="hex">Grid</button>
           <button role="radio" data-g="neighborhood">Neighborhood</button>
           <button role="radio" data-g="npu">NPU</button>
         </div>
@@ -304,7 +308,7 @@ export class AtlPermitMap extends HTMLElement {
           </label>
         </div>
       </details>
-      <details class="builder full-only">
+      <details class="builder full-only"${LEAN ? " hidden" : ""}>
         <summary>Build your own view</summary>
         <form class="builder-form"></form>
       </details>
@@ -430,7 +434,7 @@ export class AtlPermitMap extends HTMLElement {
     const c = p.get("c");
     if (c) out.c = c.split(",").map((x) => CAT_FROM_URL[x]).filter((x): x is string => !!x);
     const v = p.get("v");
-    if (v && (v === "custom" || this.manifest.views.some((x) => x.id === v))) out.v = v;
+    if (v && ((v === "custom" && !LEAN) || this.manifest.views.some((x) => x.id === v))) out.v = v;
     const b = p.get("b");
     if (b) out.b = decodeBuilder(b);
     if (out.v === "custom" && !out.b) out.v = "";
@@ -936,7 +940,7 @@ export class AtlPermitMap extends HTMLElement {
       this.perAcre.set(geo, acres);
       this.view?.addGeo(geo, fc);
     } else {
-      this.view?.addGeo(geo, hexFeatures(core.K, (k) => core.ring(k)));
+      this.view?.addGeo(geo, gridFeatures(core.K, (k) => core.ring(k)));
     }
   }
 
@@ -1084,9 +1088,11 @@ export class AtlPermitMap extends HTMLElement {
     }
     this.frame = { geo, spec, cube, vals, labels, cov, scale, t0, t1, q };
     const v = this.view!;
+    const grid = s.g === "hex";
     v.setPalette(scale.colors, scale.newColor);
-    v.show(geo, s.g === "hex" && s.ov ? s.ov : null);
-    v.paint(geo, bins, low);
+    v.setHeat(!change);
+    v.show(geo, grid && s.ov ? s.ov : null);
+    v.paint(geo, bins, low, grid ? bubbleSizes(change || spec.median ? n : vals, change || spec.median ? null : scale.breaks) : null);
     this.syncSelection();
     this.renderLegend();
     this.timeline?.setSeries(this.citywideSeries(spec, geo, cube));
@@ -1259,6 +1265,9 @@ export class AtlPermitMap extends HTMLElement {
     const sc = f.scale;
     const items = [...sc.legend];
     if (f.spec.value) items.push({ color: "", label: `Fewer than ${pct(this.manifest.low_value_coverage)} of permits list a value`, hatch: true });
+    const grid = f.geo.startsWith("r");
+    el.classList.toggle("grid", grid);
+    const note = grid && usesGradient(this.state.m) ? `<p class="muted legend-note">Zoomed out: shading shows where activity concentrates. Zoom in for circles sized by the value.</p>` : "";
     const s = this.state;
     const scope = s.v === "custom" ? "Custom view" : s.v ? this.currentView()?.label : "All permits";
     const perAcre = (f.geo === "neighborhood" || f.geo === "npu") && s.pa && s.m !== "change";
@@ -1268,6 +1277,7 @@ export class AtlPermitMap extends HTMLElement {
       <p class="muted legend-scope">${esc(scope ?? "")} · ${esc(this.periodLabel())} · ${unit}${computed}</p>
       ${sc.legend.length ? "" : `<p class="muted">No values to show.</p>`}
       <ul>${items.map((i) => `<li><span class="sw${i.hatch ? " hatch" : ""}" style="${i.color ? `background:${i.color}` : ""}"></span>${esc(i.label)}</li>`).join("")}</ul>
+      ${note}
       ${this.overlayLegend()}`;
     this.style.setProperty("--legend-h", `${el.offsetHeight}px`);
   }
@@ -1312,7 +1322,7 @@ export class AtlPermitMap extends HTMLElement {
     if (geo === "neighborhood") return cube.keys[k];
     if (geo === "npu") return `NPU ${cube.keys[k]}`;
     const l = this.resolved.get(`core|${geo}`)?.label(k);
-    return l ? `Near ${l}` : "Hexagon";
+    return l ? `Near ${l}` : "Grid cell";
   }
 
   private ranked(): { k: number; v: number }[] {
@@ -1598,8 +1608,8 @@ export class AtlPermitMap extends HTMLElement {
     this.resolved.set(`core|${geo}`, core);
     const k = core.index.get(key);
     const close = `<button class="icon close" aria-label="Close details">✕</button>`;
-    const title = area ? (geo === "npu" ? `NPU ${key}` : key) : `Near ${(k != null && core.label(k)) || "this hexagon"}`;
-    const sub = area ? (geo === "npu" ? "Neighborhood Planning Unit" : "Neighborhood") : `Hexagon, ${UNIT[geo].replace(/per hexagon \((.*)\)/, "$1")}`;
+    const title = area ? (geo === "npu" ? `NPU ${key}` : key) : `Near ${(k != null && core.label(k)) || "this grid cell"}`;
+    const sub = area ? (geo === "npu" ? "Neighborhood Planning Unit" : "Neighborhood") : `Grid cell, ${UNIT[geo].replace(/per grid cell \((.*)\)/, "$1")}`;
     if (k == null)
       return { html: `${close}<h2>${esc(title)}</h2><p class="muted">${sub}</p><p>No counted permits recorded here.</p>${this.stampHtml()}`, after: () => {} };
     const [t0, t1] = this.window();
@@ -1726,3 +1736,21 @@ export class AtlPermitMap extends HTMLElement {
 
 if (!customElements.get("atl-permit-map")) customElements.define("atl-permit-map", AtlPermitMap);
 
+/** Bubble area proportional to the value; full size (touching neighbors) at twice the top
+ * color break, or without breaks at the 98th percentile of nonzero values. */
+function bubbleSizes(vals: Float64Array, breaks: number[] | null): Float32Array {
+  let ref = breaks && breaks.length ? 2 * breaks[breaks.length - 1] : 0;
+  if (!(ref > 0)) {
+    const nz = Array.from(vals).filter((v) => v > 0).sort((a, b) => a - b);
+    ref = nz.length ? nz[Math.min(nz.length - 1, Math.floor(nz.length * 0.98))] : 1;
+  }
+  const out = new Float32Array(vals.length);
+  for (let k = 0; k < vals.length; k++) {
+    const v = vals[k];
+    out[k] = v > 0 ? Math.round(Math.min(1, v / ref) * 1000) / 1000 : 0;
+  }
+  return out;
+}
+
+/** Metrics drawn as a gradient when zoomed out (everything but change scores). */
+const usesGradient = (m: string) => m !== "change";

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && vite build --mode lib",
+    "build:public": "tsc --noEmit && vite build --mode public --outDir dist-public --emptyOutDir && node scripts/prune-public.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "predev": "node scripts/copy-duckdb.mjs",

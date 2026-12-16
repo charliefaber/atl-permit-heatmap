@@ -8,7 +8,27 @@ Build the site with `make web-build` (or `make docker`). It produces:
 Serve `web/dist/` anywhere static. For a subpath, build with
 `BASE_PATH=/projects/permits/ make web-build`; the default (`./`) is relocatable too.
 
-## 1. Web component (recommended)
+## GitHub Pages (or any static blog host)
+
+`make site` builds the public version into `web/dist-public/`: the map without the
+custom-view builder, so neither the 77 MB DuckDB engine nor the permit-level parquet ships
+(about 13 MB in all). It adds `.nojekyll` so Pages serves every file as is. Paths are
+relative, so the folder works under any subpath:
+
+1. `make site`, then copy `web/dist-public/` into your Pages repository as, for example,
+   `atl-permits/`, and push.
+2. In the post (Markdown allows raw HTML):
+
+```html
+<iframe id="atl-permits" src="/atl-permits/?embed=1" style="width:100%;height:600px;border:0"
+        title="Atlanta development activity map" loading="lazy"></iframe>
+```
+
+Add the resize listener from section 2 to let the frame take the map's height. To refresh the
+data, rerun `make export site` and copy the folder again. Pages can't set cache headers, so
+returning readers revalidate files (cheap: the data file names change only when the data does).
+
+## 1. Web component
 
 ```html
 <script type="module" src="https://example.com/permits/lib/atl-permit-map.js"></script>
@@ -41,7 +61,7 @@ It uses shadow DOM, so blog CSS doesn't leak in and its CSS doesn't leak out. It
 Markdown/MDX wherever raw HTML is allowed. The data host must allow CORS for the page's
 origin (the nginx config in `web/nginx.conf` sends `Access-Control-Allow-Origin: *` for `/data/`).
 
-## 2. iframe
+## 2. iframe (recommended for blogs)
 
 ```html
 <iframe id="atl-permits" src="https://example.com/permits/?embed=1#q=2024Q3&m=change"
