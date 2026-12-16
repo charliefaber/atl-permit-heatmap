@@ -63,6 +63,7 @@ types:
   Commercial Pool:                        [building, OTHER, other, commercial, DESC]
   Airport General:                        [building, DESC, DESC, institutional, airport]
   Airport Permit:                         [building, DESC, DESC, institutional, airport]
+  Airport Concessions:                    [building, DESC, DESC, institutional, airport]
   # ---- site / land
   Commercial Land Development:            [site, OTHER, site/land, commercial, DESC]
   Multi Family Land Development:          [site, OTHER, site/land, residential, DESC]
@@ -119,10 +120,13 @@ types:
   Gulch Sign Billboards:                  [sign, OTHER, sign, commercial, sign]
   Gulch Sign Free Standing:               [sign, OTHER, sign, commercial, sign]
   Building/Sign/Billboard/NA:             [sign, OTHER, sign, commercial, sign]
+  Sign General Advertising:               [sign, OTHER, sign, commercial, sign]
+  Sign Non-Conforming:                    [sign, OTHER, sign, commercial, sign]
   # ---- not construction permits (kept, never scored)
   Online Application:                     [non_permit, OTHER, other, unknown, unknown]
   Arborist Dead Dying Hazardous Tree:     [non_permit, OTHER, other, unknown, unknown]
   Arborist Complaint:                     [non_permit, OTHER, other, unknown, unknown]
+  Tree Complaint:                         [non_permit, OTHER, other, unknown, unknown]
   Arborist Illegal Activity:              [non_permit, OTHER, other, unknown, unknown]
   Arborist Appeal:                        [non_permit, OTHER, other, unknown, unknown]
   Arborist Landscape:                     [non_permit, OTHER, other, unknown, unknown]
@@ -164,6 +168,7 @@ types:
   Commercial Quality Control Review:      [non_permit, OTHER, other, commercial, unknown]
   Multi-Family Quality Control Review:    [non_permit, OTHER, other, residential, unknown]
   Airport Quality Control Review:         [non_permit, OTHER, other, institutional, unknown]
+  Subdivision Quality Control Review:     [non_permit, OTHER, other, unknown, unknown]
   # ---- legacy (pre-2010): by record-number prefix, below
   Building/Historical/NA/NA:              [legacy, DESC, DESC, DESC, DESC]
   Building Historical Permit:             [legacy, DESC, DESC, DESC, DESC]
@@ -183,7 +188,8 @@ legacy_prefixes:
   - ['^(BE|BH|BP|BM)[A-Z]*-',    trade]
   - ['^BV[A-Z]*-',               trade]
   - ['^BL[A-Z0-9]*-',            non_permit]
-  - ['^(BCO|BTCO)-',             non_permit]
+  - ['^(BCO|BCOC|BTCO)-',        non_permit]
+  - ['^\d{2}CAP-',                non_permit]       # building complaints
   - ['^(BBRI|BBCC|BVCC)-',       non_permit]
   - ['^BZ[A-Z]*-',               non_permit]
   - ['^BA-',                     non_permit]

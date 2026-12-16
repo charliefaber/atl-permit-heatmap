@@ -259,7 +259,7 @@ export class AtlPermitMap extends HTMLElement {
     <header class="head">
       <div>
         <h1>Atlanta development activity</h1>
-        <p class="sub">Building permits by area, every month since 2009</p>
+        <p class="sub">Building permits by area, every month</p>
       </div>
       <button class="icon toggle-controls" aria-expanded="true" aria-label="Show or hide controls">☰</button>
     </header>
@@ -336,6 +336,7 @@ export class AtlPermitMap extends HTMLElement {
       this.manifest = await fetchJson<Manifest>(this.base, "manifest.json");
       if (!this.manifest.cubes) throw new Error("The map data is from an older version; reload the page.");
       this.derive();
+      this.$(".sub").textContent = `Building permits by area, every month since ${monthName(this.manifest.months[0].m)}`;
       this.state = this.initialState();
       this.buildControls();
       this.initMap();

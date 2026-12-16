@@ -60,14 +60,22 @@ New sessions: read SPEC.md, then this file.
   "What stands out" panel. Browser change scores match `score.series_metrics` exactly (tested on
   the same series) and the published tables on 16,666 of 16,666 r8 hex-quarters. Initial data
   load 279 KB gzip (manifest + r8 cube = every month). 373 tests pass.
+- **Tier 2 complete** (2026-12-16): 1,413 search windows, 1,405,800 search rows back to 1999-12
+  (one window failed: 2017-10-25, download timeout). Rebuilt parse -> merge -> score -> export:
+  1,409,861 records, 912,506 counted, 834,352 scored in the city across 1999Q4..2026Q4; partial
+  quarters 34 -> 3. Crosswalk gained Tree Complaint, Sign General Advertising, Sign
+  Non-Conforming, Subdivision Quality Control Review, Airport Concessions and the legacy
+  prefixes BCOC- (certificates of occupancy) and ##CAP- (building complaints). r8 cube
+  125 -> 561 KB.
 
 ## Next
 0. Rerun `parse` -> `merge` -> `score` whenever the archive has grown (each is offline except
    Census lookups of new addresses). The build stops on any record type missing from
    `crosswalk.yaml`: add it and rerun (tier 2 keeps reaching older types).
-1. Review `docs/ARCHIVE_CHECK.md` and decide on the tier-3 order proposed in `docs/RECON.md`,
-   then start the long run: tier 2 full history (about 3-4 h), then tier 3 (about 370 pages/h,
-   so roughly 34K pages by 2026-12-19).
+1. Tier 3 in `tier3_priority` band order: `--tier 2,3 --resume` (also retries 2017-10-25).
+   At ~330 pages/h about 27K of 148K pending pages fit before 2026-12-19: bands 0-1 in full and
+   about 22K of the 32K band-2 records (newest first). Ignore the projection's `--start`
+   suggestion: it filters by date only and would skip the bands.
 2. Set `BACKUP_DIR` in `.env` and run `.venv\Scripts\python.exe -m pipeline.backup` daily
    (approved 2026-12-16; waiting for the backup path).
 3. 0d on 2026-12-21: second open-data snapshot, plus a tier-2 pass over the last 30 days. Windows
