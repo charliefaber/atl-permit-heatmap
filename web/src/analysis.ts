@@ -99,7 +99,9 @@ export function movers(cur: Float64Array, prev: Float64Array, n: number, dir: 1 
   return out.slice(0, n);
 }
 
-/** Quantile breaks (n - 1 of them) over sorted positive samples. */
+/** Breaks (n - 1 of them) spaced evenly on a log scale from the median to the 98th percentile of
+ * positive samples. Plain quantiles spend most colors on the many quiet cells and lump every busy
+ * place into the top step; log spacing keeps the busy end distinguishable. */
 export function breaksFrom(samples: Float64Array, n = 7): number[] {
   if (!samples.length) return [];
   const s = samples.slice().sort();
@@ -109,5 +111,7 @@ export function breaksFrom(samples: Float64Array, n = 7): number[] {
     const hi = Math.min(s.length - 1, lo + 1);
     return s[lo] + (s[hi] - s[lo]) * (i - lo);
   };
-  return Array.from({ length: n - 1 }, (_, i) => q((i + 1) / n));
+  const a = Math.log(q(0.5));
+  const b = Math.log(Math.max(q(0.98), q(0.5) * 1.01));
+  return Array.from({ length: n - 1 }, (_, i) => Math.exp(a + ((b - a) * i) / (n - 2)));
 }

@@ -191,6 +191,11 @@ New sessions: read SPEC.md, then this file.
   covered quarter (`manifest.json` "bins"), so each color covers a similar share of cells and
   means the same in every quarter; only category subsets fall back to the quarter on screen.
   r9 detail files are grouped by r7 parent to keep clicks small.
+- **2026-12-16. Log-spaced color steps** (user request: more color variety). Plain quantiles over
+  every area and window spent most steps on quiet cells (1–5 permits) and put nearly every busy
+  cell in the top step. Steps are now log-spaced from the median to the 98th percentile (still
+  pooled over all windows). The zoomed-out gradient uses linear weights and reaches the top color
+  at 70% density, so its whole palette appears.
 - **2026-12-16. Overlays: BeltLine and MARTA** (user request). City DPCD transportation layers
   (`pipeline/fetch_reference.py --only transit`) -> `areas/transit.json` (38 KB). Drawn in neutral
   ink with a casing, not MARTA's line colors, so they stay legible over the multi-hue hexes;

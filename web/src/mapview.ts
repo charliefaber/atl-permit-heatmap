@@ -314,8 +314,8 @@ export class MapView {
     const cs = this.colors.length ? this.colors : ["#cccccc"];
     const e: unknown[] = ["interpolate", ["linear"], ["heatmap-density"], 0, "rgba(0,0,0,0)", 0.05, cs[0] + "00"];
     // the faint end stays see-through so the busiest places, not the edges, catch the eye
-    const alpha = (i: number) => Math.round(255 * Math.min(0.88, 0.3 + (0.7 * i) / Math.max(1, cs.length - 1))).toString(16).padStart(2, "0");
-    cs.forEach((c, i) => e.push(0.12 + (0.88 * i) / Math.max(1, cs.length - 1), c + alpha(i)));
+    const alpha = (i: number) => Math.round(255 * Math.min(0.88, 0.45 + (0.55 * i) / Math.max(1, cs.length - 1))).toString(16).padStart(2, "0");
+    cs.forEach((c, i) => e.push(0.1 + (0.6 * i) / Math.max(1, cs.length - 1), c + alpha(i)));
     return e as maplibregl.ExpressionSpecification;
   }
 
@@ -348,7 +348,7 @@ export class MapView {
     for (let k = 0; k < bins.length; k++) {
       const b = bins[k];
       if (b < 0 || b === NEW_BIN) continue;
-      features.push({ type: "Feature", properties: { w: ((b + 1) / n) ** 2 }, geometry: fc.features[k].geometry });
+      features.push({ type: "Feature", properties: { w: (b + 1) / n }, geometry: fc.features[k].geometry });
     }
     return { type: "FeatureCollection", features };
   }

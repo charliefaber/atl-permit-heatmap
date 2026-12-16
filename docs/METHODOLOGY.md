@@ -133,8 +133,9 @@ A **teardown → rebuild** is a demolition followed by new construction on the s
   pattern reliably and evens out the seasons. Change scores cover the 12 months to the end of
   the latest complete quarter.
 - **Colors.** The color steps are set once for each metric, from every 12-month window in
-  fully archived months. A color therefore means the same amount in 2012 as in 2026, and each
-  color covers a similar share of areas over time.
+  fully archived months. A color therefore means the same amount in 2012 as in 2026. The seven
+  steps are spaced evenly on a log scale from the typical (median) area to the busiest 2%, so
+  quiet places share the lightest color and busy places stay distinguishable from one another.
 - **Neighborhoods.** They differ a lot in size, so neighborhood colors are per 100 acres.
   Totals in the lists and the detail panel are plain totals. Grid cells are all the same size.
 - **Permit types.** Picking types (for example New and Demolition) recomputes every number,
