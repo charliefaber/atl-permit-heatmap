@@ -8,17 +8,16 @@ built, rebuilt and repaired, and how that has moved over 27 years.
 ## Using the map
 
 **The map opens on the last 12 months.** The shading shows where permits concentrate:
-darker means more. Zoom in past street level and the shading turns into circles, one per
-grid cell, sized by the number of permits. Hover over any spot for its numbers; click it
-for details.
+darker means more. It stays a heatmap at every zoom level, and the grid cells get smaller as
+you zoom in. Hover over any spot for its numbers; click it for details.
 
 **Three things to show** (top of the panel):
 
 | Button | What it shows |
 |---|---|
 | **Permits** | How many permits were issued in the 12 months. |
-| **Value ($)** | The total declared cost of the projects, in 2026 dollars. Many permits list no value (see "Limits"); where fewer than half do, areas are hatched or drawn as hollow rings. |
-| **Change** | How the last 12 months compare with each area's own long-run average. Blue is above its usual level, orange below; 2× means twice its usual activity. Large projects count for more than small repairs here, so one apartment building outweighs a dozen water heaters. |
+| **Value ($)** | The total declared cost of the projects, in 2026 dollars. Many permits list no value (see "Limits"); where fewer than half do, neighborhoods are hatched. |
+| **Change** | How the last 12 months compare with each area's own long-run average. Blue is above its usual level, orange below, and places near their usual level are left clear; 2× means twice its usual activity. Large projects count for more than small repairs here, so one apartment building outweighs a dozen water heaters. |
 
 **Permit types.** Pick one or more of New, Demolition, Renovation, Addition, Trade and
 Other to see only those. With none picked, the map shows all permits. Try **New** and

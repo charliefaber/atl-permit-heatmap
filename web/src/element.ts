@@ -760,9 +760,9 @@ export class AtlPermitMap extends HTMLElement {
     const v = this.view!;
     const grid = s.g === "hex";
     v.setPalette(scale.colors, scale.newColor);
-    v.setHeat(!change);
+    v.setDiverging(change);
     v.show(geo, grid && s.ov ? s.ov : null);
-    v.paint(geo, bins, low, grid ? bubbleSizes(change ? n : vals, change ? null : scale.breaks) : null);
+    v.paint(geo, bins, low);
     this.syncSelection();
     this.renderLegend();
     this.timeline?.setSeries(this.citywideSeries(spec, geo, cube));
@@ -909,10 +909,14 @@ export class AtlPermitMap extends HTMLElement {
     if (!f) return;
     const sc = f.scale;
     const items = [...sc.legend];
-    if (f.spec.value) items.push({ color: "", label: `Fewer than ${pct(this.manifest.low_value_coverage)} of permits list a value`, hatch: true });
     const grid = f.geo.startsWith("r");
+    if (f.spec.value && !grid) items.push({ color: "", label: `Fewer than ${pct(this.manifest.low_value_coverage)} of permits list a value`, hatch: true });
     el.classList.toggle("grid", grid);
-    const note = grid && usesGradient(this.state.m) ? `<p class="muted legend-note">Zoomed out: shading shows where activity concentrates. Zoom in for circles sized by the value.</p>` : "";
+    const note = !grid
+      ? ""
+      : this.state.m === "change"
+        ? `<p class="muted legend-note">Places close to their usual level are left clear.</p>`
+        : `<p class="muted legend-note">Shading shows where activity concentrates.</p>`;
     const s = this.state;
     const scope = s.c.length ? "Selected permit types" : "All permits";
     const perAcre = (f.geo === "neighborhood" || f.geo === "npu") && s.m !== "change";
@@ -1371,25 +1375,6 @@ export class AtlPermitMap extends HTMLElement {
 }
 
 if (!customElements.get("atl-permit-map")) customElements.define("atl-permit-map", AtlPermitMap);
-
-/** Bubble area proportional to the value; full size (touching neighbors) at twice the top
- * color break, or without breaks at the 98th percentile of nonzero values. */
-function bubbleSizes(vals: Float64Array, breaks: number[] | null): Float32Array {
-  let ref = breaks && breaks.length ? 2 * breaks[breaks.length - 1] : 0;
-  if (!(ref > 0)) {
-    const nz = Array.from(vals).filter((v) => v > 0).sort((a, b) => a - b);
-    ref = nz.length ? nz[Math.min(nz.length - 1, Math.floor(nz.length * 0.98))] : 1;
-  }
-  const out = new Float32Array(vals.length);
-  for (let k = 0; k < vals.length; k++) {
-    const v = vals[k];
-    out[k] = v > 0 ? Math.round(Math.min(1, v / ref) * 1000) / 1000 : 0;
-  }
-  return out;
-}
-
-/** Metrics drawn as a gradient when zoomed out (everything but change scores). */
-const usesGradient = (m: string) => m !== "change";
 
 /** Metric from a link or attribute; retired metrics open as permit counts. */
 function metricFrom(m: string | null): Metric | null {
