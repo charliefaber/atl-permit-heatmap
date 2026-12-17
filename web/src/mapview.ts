@@ -3,9 +3,10 @@
  *
  * Each geography is one GeoJSON source whose features carry the cube key index as their id.
  * Areas (neighborhoods, NPUs) are polygons filled by feature-state "bin". Grid cells (H3) are
- * points at the cell centers, drawn two ways: a heatmap gradient when zoomed out, fading into
- * bubbles (radius and color from feature-state) when zoomed in. A time step only updates the
- * cells that changed. Data layers sit under the basemap's labels so place names stay readable.
+ * points at the cell centers, drawn as a heatmap gradient at every zoom. Change scores get one
+ * heatmap per direction (below average, above average, new activity), since a ratio can't be
+ * summed into one density. An invisible circle per cell handles hover, click and the selection
+ * ring. Data layers sit under the basemap's labels so place names stay readable.
  */
 import * as maplibregl from "maplibre-gl";
 import type { Theme } from "./color";
@@ -31,8 +32,11 @@ export const NEW_BIN = 7;
 const SPACING: Record<string, number> = { r7: 2110, r8: 800, r9: 300 };
 /** Meters per pixel at zoom 0 at Atlanta's latitude. */
 const MPP0 = 156543 * Math.cos((33.75 * Math.PI) / 180);
-/** Gradient below this zoom, bubbles above (they cross-fade over one zoom level). */
-export const BUBBLE_ZOOM = 12;
+/** Heatmap layers per grid geography: one for counts and values, three for change scores. */
+type Channel = "seq" | "down" | "up" | "new";
+const SEQ: Channel[] = ["seq"];
+const DIVERGING: Channel[] = ["down", "up", "new"];
+const CHANNELS: Channel[] = [...SEQ, ...DIVERGING];
 
 export interface MapViewOpts {
   container: HTMLElement;
@@ -63,8 +67,7 @@ export class MapView {
   private city: Feature | null = null;
   private layersShown = { b: true, t: true };
   private ready = false;
-  private sizes = new Map<string, Float32Array>();
-  private heatOn = true;
+  private diverging = false;
 
   constructor(private o: MapViewOpts) {
     this.map = new maplibregl.Map({
@@ -103,7 +106,6 @@ export class MapView {
     this.ready = false;
     this.painted.clear();
     this.lowPainted.clear();
-    this.sizes.clear();
     this.map.setStyle(style, { diff: false });
   }
 
@@ -144,8 +146,10 @@ export class MapView {
     if (!this.ready) return;
     for (const id of this.sources.keys()) {
       const vis = id === active ? "visible" : "none";
-      for (const l of [`fill-${id}`, `hatch-${id}`, `line-${id}`, `bub-${id}`]) if (this.map.getLayer(l)) this.map.setLayoutProperty(l, "visibility", vis);
-      if (this.map.getLayer(`heat-${id}`)) this.map.setLayoutProperty(`heat-${id}`, "visibility", id === active && this.heatOn ? "visible" : "none");
+      for (const l of [`fill-${id}`, `hatch-${id}`, `line-${id}`, `hit-${id}`]) if (this.map.getLayer(l)) this.map.setLayoutProperty(l, "visibility", vis);
+      const on = id === active ? this.channels() : [];
+      for (const c of CHANNELS)
+        if (this.map.getLayer(`heat-${c}-${id}`)) this.map.setLayoutProperty(`heat-${c}-${id}`, "visibility", on.includes(c) ? "visible" : "none");
       if (this.map.getLayer(`ovl-${id}`)) this.map.setLayoutProperty(`ovl-${id}`, "visibility", id === outline && id !== active ? "visible" : "none");
     }
   }
@@ -157,47 +161,40 @@ export class MapView {
     if (!this.ready) return;
     for (const id of this.sources.keys()) {
       if (this.map.getLayer(`fill-${id}`)) this.map.setPaintProperty(`fill-${id}`, "fill-color", this.fillColor());
-      if (this.map.getLayer(`bub-${id}`)) {
-        this.map.setPaintProperty(`bub-${id}`, "circle-color", this.fillColor());
-        this.map.setPaintProperty(`bub-${id}`, "circle-stroke-color", this.strokeColor());
-      }
-      if (this.map.getLayer(`heat-${id}`)) this.map.setPaintProperty(`heat-${id}`, "heatmap-color", this.heatColor());
+      for (const c of CHANNELS)
+        if (this.map.getLayer(`heat-${c}-${id}`)) this.map.setPaintProperty(`heat-${c}-${id}`, "heatmap-color", this.heatColor(c));
     }
   }
 
-  /** Grid only: false draws bubbles at every zoom (diverging change scores don't blend). */
-  setHeat(on: boolean) {
-    if (on === this.heatOn) return;
-    this.heatOn = on;
-    if (!this.ready) return;
-    for (const id of this.sources.keys())
-      if (this.map.getLayer(`bub-${id}`)) {
-        this.map.setPaintProperty(`bub-${id}`, "circle-opacity", this.bubbleOpacity(id));
-        this.map.setPaintProperty(`bub-${id}`, "circle-stroke-opacity", this.strokeOpacity());
-      }
-    if (this.active) this.show(this.active, this.outline);
+  /** Grid only: true draws change scores (one heatmap per direction) instead of one gradient. */
+  setDiverging(on: boolean) {
+    if (on === this.diverging) return;
+    this.diverging = on;
+    if (this.ready && this.active) this.show(this.active, this.outline);
   }
 
-  /** bins[k]: palette index, NEW_BIN, or -1 (not drawn); low[k] = 1 for thin value coverage;
-   * sizes[k]: bubble size, 1 = the top of the color scale (grid only). */
-  paint(id: string, bins: Int8Array, low: Uint8Array | null, sizes: Float32Array | null = null) {
+  /** bins[k]: palette index, NEW_BIN, or -1 (not drawn); low[k] = 1 for thin value coverage. */
+  paint(id: string, bins: Int8Array, low: Uint8Array | null) {
     if (!this.ready || !this.sources.has(id)) return;
     const prev = this.painted.get(id);
     const prevLow = this.lowPainted.get(id);
-    const prevSize = this.sizes.get(id);
     const source = `src-${id}`;
     for (let k = 0; k < bins.length; k++) {
       const b = bins[k];
       const l = low ? low[k] : 0;
-      const sz = sizes ? sizes[k] : 0;
-      if (prev && prev[k] === b && (prevLow ? prevLow[k] : 0) === l && (prevSize ? prevSize[k] : 0) === sz) continue;
-      this.map.setFeatureState({ source, id: k }, sizes ? { bin: b, low: l === 1, s: sz } : { bin: b, low: l === 1 });
+      if (prev && prev[k] === b && (prevLow ? prevLow[k] : 0) === l) continue;
+      this.map.setFeatureState({ source, id: k }, { bin: b, low: l === 1 });
     }
     this.painted.set(id, bins.slice());
     this.lowPainted.set(id, low ? low.slice() : new Uint8Array(bins.length));
-    if (sizes) this.sizes.set(id, sizes.slice());
-    const heat = this.map.getSource(`heat-${id}`) as maplibregl.GeoJSONSource | undefined;
-    if (heat && this.heatOn) heat.setData(this.heatData(id, bins) as never);
+    for (const c of CHANNELS) {
+      const heat = this.map.getSource(`heat-${c}-${id}`) as maplibregl.GeoJSONSource | undefined;
+      if (heat) heat.setData(this.heatData(id, bins, this.channels().includes(c) ? c : null) as never);
+    }
+  }
+
+  private channels(): Channel[] {
+    return this.diverging ? DIVERGING : SEQ;
   }
 
   select(geo: string | null, k: number | null) {
@@ -215,11 +212,11 @@ export class MapView {
 
   private pick(point: maplibregl.Point): number | null {
     if (!this.active) return null;
-    const layer = this.map.getLayer(`fill-${this.active}`) ? `fill-${this.active}` : `bub-${this.active}`;
+    const layer = this.map.getLayer(`fill-${this.active}`) ? `fill-${this.active}` : `hit-${this.active}`;
     if (!this.map.getLayer(layer)) return null;
-    // grid: a few pixels of slack, and the cell under the gradient answers too (bubbles at
-    // opacity 0 still render for picking); the nearest drawn center wins
-    const pad = layer.startsWith("bub") ? 6 : 0;
+    // grid: the invisible cell circles answer, with a few pixels of slack, and the nearest
+    // drawn center wins
+    const pad = layer.startsWith("hit") ? 6 : 0;
     const box: [maplibregl.PointLike, maplibregl.PointLike] = [[point.x - pad, point.y - pad], [point.x + pad, point.y + pad]];
     const fs = this.map.queryRenderedFeatures(pad ? box : point, { layers: [layer] });
     let best: number | null = null;
@@ -300,18 +297,20 @@ export class MapView {
     return (this.colors.length ? m : ["literal", "rgba(0,0,0,0)"]) as maplibregl.ExpressionSpecification;
   }
 
-  private strokeColor(): maplibregl.ExpressionSpecification {
-    const dark = this.theme === "dark";
-    const sel: maplibregl.ExpressionSpecification = ["boolean", ["feature-state", "sel"], false];
-    const hov: maplibregl.ExpressionSpecification = ["boolean", ["feature-state", "hover"], false];
-    // thin value coverage: a ring in the bubble's own color around a pale fill
-    return ["case", sel, dark ? "#ffffff" : "#141414", hov, dark ? "#ffffff" : "#141414",
-      ["boolean", ["feature-state", "low"], false], this.fillColor(), dark ? "rgba(0,0,0,0.55)" : "rgba(255,255,255,0.85)"] as maplibregl.ExpressionSpecification;
+  /** A channel's ramp, faint to strong. Change colors run from well below average (0) to well
+   * above (4); the middle step (about average) is left clear. */
+  private ramp(c: Channel): string[] {
+    const cs = this.colors;
+    if (c === "new") return [this.newColor];
+    if (c === "down") return cs.length >= 5 ? [cs[1], cs[0]] : [];
+    if (c === "up") return cs.length >= 5 ? [cs[3], cs[4]] : [];
+    return cs;
   }
 
-  /** Density 0 is transparent; the palette spreads over the rest. */
-  private heatColor(): maplibregl.ExpressionSpecification {
-    const cs = this.colors.length ? this.colors : ["#cccccc"];
+  /** Density 0 is transparent; the ramp spreads over the rest. */
+  private heatColor(c: Channel): maplibregl.ExpressionSpecification {
+    const r = this.ramp(c);
+    const cs = r.length ? r : ["#cccccc"];
     const e: unknown[] = ["interpolate", ["linear"], ["heatmap-density"], 0, "rgba(0,0,0,0)", 0.05, cs[0] + "00"];
     // the faint end stays see-through so the busiest places, not the edges, catch the eye
     const alpha = (i: number) => Math.round(255 * Math.min(0.88, 0.45 + (0.55 * i) / Math.max(1, cs.length - 1))).toString(16).padStart(2, "0");
@@ -326,29 +325,22 @@ export class MapView {
     return ["interpolate", ["exponential", 2], ["zoom"], 8, mul(8), 16, mul(16)] as maplibregl.ExpressionSpecification;
   }
 
-  private bubbleOpacity(_id: string): maplibregl.ExpressionSpecification | number {
-    const drawn: maplibregl.ExpressionSpecification = [">=", ["coalesce", ["feature-state", "bin"], -1], 0];
-    const low: maplibregl.ExpressionSpecification = ["boolean", ["feature-state", "low"], false];
-    const full: maplibregl.ExpressionSpecification = ["case", drawn, ["case", low, 0.25, 0.85], 0];
-    if (!this.heatOn) return full;
-    return ["interpolate", ["linear"], ["zoom"], BUBBLE_ZOOM - 0.75, 0, BUBBLE_ZOOM, full] as maplibregl.ExpressionSpecification;
-  }
-
-  /** Hovered and selected cells keep their ring over the gradient. */
-  private strokeOpacity(): maplibregl.ExpressionSpecification {
-    const on: maplibregl.ExpressionSpecification = ["any", ["boolean", ["feature-state", "sel"], false], ["boolean", ["feature-state", "hover"], false]];
-    if (!this.heatOn) return ["literal", 1] as unknown as maplibregl.ExpressionSpecification;
-    return ["interpolate", ["linear"], ["zoom"], BUBBLE_ZOOM - 0.75, ["case", on, 1, 0], BUBBLE_ZOOM, 1];
-  }
-
-  private heatData(id: string, bins: Int8Array): FC {
+  /** Heat points for one channel (null: none). Weights run from faint to strong in (0, 1]. */
+  private heatData(id: string, bins: Int8Array, c: Channel | null): FC {
     const fc = this.sources.get(id)!;
     const n = Math.max(1, this.colors.length);
+    const weight = (b: number): number => {
+      if (b < 0) return 0;
+      if (c === "seq") return b === NEW_BIN ? 0 : (b + 1) / n;
+      if (c === "new") return b === NEW_BIN ? 1 : 0;
+      if (c === "down") return b === 0 ? 1 : b === 1 ? 0.5 : 0;
+      if (c === "up") return b === 4 ? 1 : b === 3 ? 0.5 : 0;
+      return 0;
+    };
     const features: Feature[] = [];
     for (let k = 0; k < bins.length; k++) {
-      const b = bins[k];
-      if (b < 0 || b === NEW_BIN) continue;
-      features.push({ type: "Feature", properties: { w: (b + 1) / n }, geometry: fc.features[k].geometry });
+      const w = weight(bins[k]);
+      if (w > 0) features.push({ type: "Feature", properties: { w }, geometry: fc.features[k].geometry });
     }
     return { type: "FeatureCollection", features };
   }
@@ -357,45 +349,47 @@ export class MapView {
     const map = this.map;
     const before = this.dataBeforeId();
     const space = SPACING[id] ?? 800;
-    if (!map.getSource(`heat-${id}`)) map.addSource(`heat-${id}`, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-    if (!map.getLayer(`heat-${id}`))
-      map.addLayer(
-        {
-          id: `heat-${id}`,
-          type: "heatmap",
-          source: `heat-${id}`,
-          layout: { visibility: "none" },
-          paint: {
-            "heatmap-weight": ["get", "w"],
-            "heatmap-radius": this.px(space, 2.6),
-            "heatmap-intensity": 1.3,
-            "heatmap-color": this.heatColor(),
-            "heatmap-opacity": ["interpolate", ["linear"], ["zoom"], BUBBLE_ZOOM - 0.75, 1, BUBBLE_ZOOM + 0.25, 0],
+    for (const c of CHANNELS) {
+      const hid = `heat-${c}-${id}`;
+      if (!map.getSource(hid)) map.addSource(hid, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      if (!map.getLayer(hid))
+        map.addLayer(
+          {
+            id: hid,
+            type: "heatmap",
+            source: hid,
+            layout: { visibility: "none" },
+            paint: {
+              "heatmap-weight": ["get", "w"],
+              "heatmap-radius": this.px(space, 2.6),
+              "heatmap-intensity": 1.3,
+              "heatmap-color": this.heatColor(c),
+            },
           },
-        },
-        before,
-      );
-    const fs: maplibregl.ExpressionSpecification = ["coalesce", ["feature-state", "s"], 0];
+          before,
+        );
+    }
     const sel: maplibregl.ExpressionSpecification = ["boolean", ["feature-state", "sel"], false];
     const hov: maplibregl.ExpressionSpecification = ["boolean", ["feature-state", "hover"], false];
     const drawn: maplibregl.ExpressionSpecification = [">=", ["coalesce", ["feature-state", "bin"], -1], 0];
-    if (!map.getLayer(`bub-${id}`))
+    const ink = this.theme === "dark" ? "#ffffff" : "#141414";
+    // invisible cells for picking (radius reaches the hexagon corners, so no gaps); hovered and
+    // selected cells get a ring
+    if (!map.getLayer(`hit-${id}`))
       map.addLayer(
         {
-          id: `bub-${id}`,
+          id: `hit-${id}`,
           type: "circle",
           source: `src-${id}`,
           layout: { visibility: "none" },
           paint: {
-            // area ~ value: radius = sqrt(size) of half the cell spacing, at least 2 px
             "circle-radius": ["interpolate", ["exponential", 2], ["zoom"],
-              8, ["case", drawn, ["max", 2, ["*", ["sqrt", fs], (0.5 * space * 2 ** 8) / MPP0]], 0],
-              16, ["case", drawn, ["max", 2, ["*", ["sqrt", fs], (0.5 * space * 2 ** 16) / MPP0]], 0]],
-            "circle-color": this.fillColor(),
-            "circle-opacity": this.bubbleOpacity(id),
-            "circle-stroke-color": this.strokeColor(),
-            "circle-stroke-width": ["case", sel, 2.5, hov, 2, drawn, 1, 0],
-            "circle-stroke-opacity": this.strokeOpacity(),
+              8, ["case", drawn, (0.58 * space * 2 ** 8) / MPP0, 0],
+              16, ["case", drawn, (0.58 * space * 2 ** 16) / MPP0, 0]],
+            "circle-opacity": 0,
+            "circle-stroke-color": ink,
+            "circle-stroke-width": ["case", sel, 2.5, hov, 2, 0],
+            "circle-stroke-opacity": ["case", sel, 1, hov, 0.9, 0],
           },
         },
         before,

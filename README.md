@@ -42,8 +42,8 @@ City open data ────────┘           (classify)  (Census geocode
 - **Export** (`pipeline/export.py`). Writes compact binary "cubes" (sparse area × month arrays)
   so the browser can compute any time window, filter and ranking without a server. People's names
   and free-text descriptions are never exported; residential addresses appear only as a block.
-- **Map** (`web/`). TypeScript and MapLibre GL in a shadow-DOM web component. A heat gradient
-  when zoomed out becomes circles sized by value when zoomed in. Color steps are log-spaced from
+- **Map** (`web/`). TypeScript and MapLibre GL in a shadow-DOM web component. The grid is a heatmap
+  at every zoom, and change scores get one heat layer per direction. Color steps are log-spaced from
   the typical area to the busiest 2%, and fixed across all years, so a color means the same
   amount in 2005 as in 2025.
 
